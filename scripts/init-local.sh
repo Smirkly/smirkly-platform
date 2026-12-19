@@ -64,13 +64,26 @@ if [[ ! -f "${chat_config_path}" ]]; then
 fi
 
 if [[ ! -f "${private_key}" ]]; then
+  if [[ -f "${public_key}" ]]; then
+    printf 'Missing JWT private key. Restore the matching key before starting auth.\n' >&2
+    exit 1
+  fi
   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "${private_key}"
   chmod 0600 "${private_key}"
   printf 'created %s\n' "${private_key}"
 fi
 
-if [[ ! -f "${public_key}" ]]; then
-  openssl pkey -in "${private_key}" -pubout -out "${public_key}"
+# Only the private key passes through OpenBao. Verify the separately mounted
+# public key before publishing either half of the pair.
+derived_public="$(openssl pkey -in "${private_key}" -passin pass: -pubout)"
+if [[ -f "${public_key}" ]]; then
+  current_public="$(openssl pkey -pubin -in "${public_key}" -pubout)"
+  if [[ "${derived_public}" != "${current_public}" ]]; then
+    printf 'JWT keys do not match. Restore the matching pair before starting auth.\n' >&2
+    exit 1
+  fi
+else
+  printf '%s\n' "${derived_public}" >"${public_key}"
   chmod 0644 "${public_key}"
   printf 'created %s\n' "${public_key}"
 fi

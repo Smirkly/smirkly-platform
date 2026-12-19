@@ -99,7 +99,10 @@ Keep a private backup and reconcile differences manually.
 | `AUTH_SMTP_APP_PASSWORD` | `smtp_password` | The current relay password if you customized SMTP |
 | `postgres-dbconnection` | `postgres_password` | The database role password only |
 
-Transfer custom non-secret settings to `.local/auth/config_vars.secdist.yaml`.
+Review the imported settings in `.local/auth/config_vars.secdist.yaml`.
+If the JWT private key is missing or the pair does not match, restore the
+matching pair before retrying `make init`. A missing public key can be
+regenerated from the existing private key.
 Keep the legacy YAML private because it still contains credentials.
 
 After editing seeds, run `make up-secrets`. Once `openbao-agent-auth` is

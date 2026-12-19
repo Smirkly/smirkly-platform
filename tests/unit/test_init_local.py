@@ -70,15 +70,14 @@ class InitLocalTest(unittest.TestCase):
 
     def test_legacy_config_imports_only_known_nonsecret_settings(self) -> None:
         keys = self.auth / "secrets"
-        keys.mkdir(parents=True)
-        self.seeds.mkdir(parents=True)
+        self.initialize()
+        self.config.unlink()
         preserved = [
             keys / "auth_jwt_private.pem",
             keys / "auth_jwt_public.pem",
             *(self.seeds / name for name in SEED_NAMES),
         ]
-        for path in preserved:
-            path.write_text("test-sentinel-" + path.name)
+        before = {path: path.read_bytes() for path in preserved}
 
         original = """worker-threads: 7  # test-sentinel-comment
 AUTH_SMTP_FROM_NAME: "Custom Sender"
@@ -96,8 +95,8 @@ EXTRA_SETTING: test-sentinel-extra
         self.legacy.write_text(original)
         output = self.initialize()
         self.assertEqual(self.legacy.read_text(), original)
-        for path in preserved:
-            self.assertEqual(path.read_text(), "test-sentinel-" + path.name)
+        for path, data in before.items():
+            self.assertTrue(path.read_bytes() == data, path.name)
         config = self.config.read_text()
         self.assertNotIn("test-sentinel", config + output)
         self.assertIn("worker-threads: 7\n", config)
@@ -115,3 +114,29 @@ EXTRA_SETTING: test-sentinel-extra
         self.initialize()
         self.assertEqual((self.seeds / "postgres_password").read_text().strip(), "smirkly_auth")
         self.assertEqual((self.seeds / "smtp_password").read_text().strip(), "smirkly-local")
+
+    def test_missing_signing_key_does_not_replace_the_pair(self) -> None:
+        self.initialize()
+        private = self.auth / "secrets/auth_jwt_private.pem"
+        public = self.auth / "secrets/auth_jwt_public.pem"
+        before = public.read_bytes()
+        private.unlink()
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.initialize()
+        self.assertIn("Missing JWT private key", error.exception.stdout)
+        self.assertFalse(private.exists())
+        self.assertTrue(public.read_bytes() == before)
+
+    def test_mismatched_signing_key_fails_before_bootstrap(self) -> None:
+        self.initialize()
+        private = self.auth / "secrets/auth_jwt_private.pem"
+        public = self.auth / "secrets/auth_jwt_public.pem"
+        first_public = public.read_bytes()
+        private.unlink()
+        public.unlink()
+        self.initialize()
+        public.write_bytes(first_public)
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.initialize()
+        self.assertIn("JWT keys do not match", error.exception.stdout)
+        self.assertTrue(public.read_bytes() == first_public)
