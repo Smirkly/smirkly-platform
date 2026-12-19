@@ -20,7 +20,12 @@ jobs:
       - name: Validate shell scripts
         run: |
           bash -n scripts/init-local.sh
-          shellcheck scripts/init-local.sh
+          bash -n scripts/check-foundation.sh
+          sh -n openbao/bootstrap/bootstrap.sh
+          shellcheck scripts/init-local.sh scripts/check-foundation.sh openbao/bootstrap/bootstrap.sh
+
+      - name: Test fresh and existing local installations
+        run: python3 -m unittest discover -s tests/unit
 
       - name: Validate Compose configuration
         run: docker compose --env-file .env.example --profile observability config --quiet
@@ -34,3 +39,14 @@ jobs:
             --volume "$PWD/observability/prometheus:/etc/prometheus:ro" \
             prom/prometheus:v3.13.2@sha256:508729e0e2d18e11fd742a5a5ca70e557b940a93948c3c95fd0123a6fd538b69 \
             check config /etc/prometheus/prometheus.yml
+
+      - name: Check OpenBao Agent output as the auth runtime user
+        run: |
+          make init
+          printf '%s\n' 'ci @+%%/?$:##=&"\' > .local/openbao/seeds/postgres_password
+          printf '%s\n' 'ci "smtp" password\' > .local/openbao/seeds/smtp_password
+          make test-auth-secrets
+
+      - name: Stop local OpenBao
+        if: always()
+        run: docker compose down --volumes

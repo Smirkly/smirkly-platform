@@ -25,10 +25,17 @@ The pinned userver v3.0 image is currently `amd64`-only, so the service containe
 - OpenSSL
 - curl
 - jq
-- the `smirkly-auth` repository checked out on a revision that exposes Prometheus metrics on its private monitor listener
+- Python 3.10 or later for the auth E2E test
+- a compatible `smirkly-auth` checkout with `AUTH_SECDIST_PATH` support,
+  the `smirkly_auth` PostgreSQL alias in userver secdist, and Prometheus
+  metrics on the private monitor listener
 - the `smirkly-chat` repository checked out next to this repository
 
 ## Start the stack
+
+For an existing stack, follow [Upgrade an existing stack](#upgrade-an-existing-stack)
+before the first start. For a fresh checkout, run the following from the platform
+repository.
 
 ```bash
 cp .env.example .env
@@ -44,6 +51,7 @@ The first build compiles `smirkly-auth` and `smirkly-chat` and can take several 
 | Chat API | http://127.0.0.1:18081 |
 | Mailpit UI/API | http://127.0.0.1:8025 |
 | Mailpit SMTP | `127.0.0.1:1025` |
+| OpenBao development API | http://127.0.0.1:8200 |
 | Prometheus | http://127.0.0.1:9090 |
 | Grafana | http://127.0.0.1:3000 |
 | Auth PostgreSQL | `127.0.0.1:55432` |
@@ -95,15 +103,63 @@ make up-foundation
 make health-foundation
 ```
 
-This starts Mailpit, Prometheus, Grafana, and an in-memory OpenBao development server. The OpenBao bootstrap configures an auth-specific AppRole; OpenBao Agent then renders the file contract described in [`docs/service-contracts.md`](docs/service-contracts.md). Auth does not consume those files yet.
+This starts Mailpit, Prometheus, Grafana, and the OpenBao development stack.
+The health check covers the foundation endpoints and the files rendered by
+OpenBao Agent.
 
 ## Local secrets
 
-`make init` creates local config for both services, an RSA key pair under `.local/auth/secrets`, and OpenBao seed files under `.local/openbao/seeds`. The whole `.local` directory is ignored. Values in the tracked examples are local-only defaults and must never be reused for a deployed environment.
+`make init` creates the service configs, an RSA key pair under
+`.local/auth/secrets`, and missing seed files under `.local/openbao/seeds`.
+A fresh auth stack gets random PostgreSQL and SMTP passwords and two
+independent peppers. Keep the entire ignored `.local` directory private.
 
-Production credentials belong in a secret manager and production deployment configuration belongs in a later deployment-specific layer. This Compose file is deliberately a developer integration stack, not a production manifest.
+Both `make up` and `make test-auth-e2e` start OpenBao, bootstrap, and OpenBao
+Agent as auth dependencies. No extra Compose profile is required.
+The agent renders `secdist.json` and
+`jwt_private_key.pem`. Auth reads the files from a read-only volume and
+receives the matching public key separately. Only the OpenBao components join
+the dedicated `secrets` network. See the [file and permission contract](docs/service-contracts.md#secret-delivery).
 
-The `secrets` profile intentionally uses OpenBao dev mode with a fixed local root token. Its state is recreated by `make up-secrets`; it must never be exposed or used as a production OpenBao configuration.
+The in-memory OpenBao server uses a fixed development root token and a
+loopback-bound API. Keep this setup local. Never reuse the token, keys,
+or generated credentials in production.
+
+### Upgrade an existing stack
+
+1. Check out a secdist-compatible `smirkly-auth` revision and run `make init`.
+   It preserves `.local/auth/config_vars.yaml` and existing seeds. Compose
+   always uses `.local/auth/config_vars.secdist.yaml`. Review the imported
+   non-secret settings in that file and keep the original JWT key pair.
+2. Before starting auth, reconcile the old values with
+   [the seed files](docs/service-contracts.md#existing-installations).
+   To keep refresh tokens, password reset tokens and verification codes valid,
+   transfer both original peppers exactly. Existing seed files can differ from
+   the values previously used by auth. Back them up privately and resolve any
+   differences manually.
+3. For an existing PostgreSQL volume, ensure the `postgres_password` seed
+   matches the current `smirkly_auth` role password. Initialization leaves
+   existing roles unchanged.
+4. If OpenBao is already running, run `make up-secrets` to load the migrated
+   values. Start the stack with `make up`. Verify that a test session created
+   before the upgrade can refresh. Run `make test-auth-e2e` to check a new
+   account through Mailpit.
+
+### Apply seed changes
+
+Recreate OpenBao and wait for `openbao-agent-auth` to report healthy before
+restarting auth. The service reads secret files at startup.
+
+```bash
+make up-secrets
+docker compose ps openbao-agent-auth
+# Once the agent is healthy
+docker compose restart smirkly-auth
+```
+
+Changing the database password also requires updating the existing PostgreSQL
+role. PostgreSQL initialization, migrations, and the generated auth DSN all use
+`.local/openbao/seeds/postgres_password`.
 
 ## Validation
 
@@ -111,7 +167,12 @@ The `secrets` profile intentionally uses OpenBao dev mode with a fixed local roo
 make validate
 ```
 
-CI validates shell syntax, Compose interpolation, Prometheus configuration and rules, and Grafana dashboard JSON. Runtime validation requires Docker:
+CI validates shell scripts, Compose interpolation, Prometheus rules and
+Grafana dashboards. It also checks local configuration migration and verifies
+the rendered credentials and file permissions with the auth UID.
+
+To recreate the local OpenBao stack and run just the secret delivery checks,
+use `make test-auth-secrets`. To verify the entire foundation, run
 
 ```bash
 make up-foundation

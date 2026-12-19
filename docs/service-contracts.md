@@ -9,13 +9,14 @@ contract.
 
 | Profile | Purpose |
 |---|---|
-| no profile | PostgreSQL, Mailpit, migrations, and application services |
+| no profile | PostgreSQL, Redis, Mailpit, migrations, OpenBao, bootstrap, Agent, and application services |
 | `observability` | Prometheus and Grafana |
-| `secrets` | Local OpenBao, bootstrap job, and the auth OpenBao Agent |
 
-`make up-foundation` starts Mailpit, observability, and secrets without building
-or starting an application service. OpenBao runs in ephemeral development mode;
-it is not a deployment manifest.
+`make up` and `make test-auth-e2e` both start the OpenBao dependencies of
+`smirkly-auth`. The latter runs only the auth stack. `make up-foundation`
+starts Mailpit, observability, and OpenBao without building either application.
+The dedicated `secrets` network connects OpenBao, its bootstrap job, and Agent.
+Application containers stay off that network.
 
 ## Network endpoints
 
@@ -24,15 +25,17 @@ it is not a deployment manifest.
 | Auth API | `smirkly-auth:8080` | `127.0.0.1:18080` | loopback |
 | Auth monitor | `smirkly-auth:8081` | not published | private |
 | Auth PostgreSQL | `smirkly-postgres:5432` | `127.0.0.1:55432` | loopback |
+| Chat API | `smirkly-chat:8080` | `127.0.0.1:18081` | loopback |
+| Chat monitor | `smirkly-chat:8082` | not published | private |
+| Chat PostgreSQL | `smirkly-chat-postgres:5432` | `127.0.0.1:55433` | loopback |
 | Mailpit SMTP | `mailpit:1025` | `127.0.0.1:1025` | loopback |
 | Mailpit HTTP/API | `mailpit:8025` | `127.0.0.1:8025` | loopback |
 | Prometheus | `prometheus:9090` | `127.0.0.1:9090` | loopback |
 | Grafana | `grafana:3000` | `127.0.0.1:3000` | loopback |
 | OpenBao API | `openbao:8200` | `127.0.0.1:8200` | loopback |
 
-The planned chat contract reserves `smirkly-chat:8080` for its API and
-`smirkly-chat:8082` for its monitor listener. Its Compose integration remains
-owned by the separate chat integration change.
+The OpenBao API is published on loopback for local development checks.
+Auth consumes the rendered files without calling the OpenBao API.
 
 ## Monitor endpoints
 
@@ -46,24 +49,65 @@ only component expected to scrape them.
 
 ## Secret delivery
 
-The local OpenBao bootstrap enables KV v2 at `secret/`, creates the
-`smirkly-auth` AppRole and grants it read-only access to
-`secret/data/smirkly-auth`. OpenBao Agent renders the following files:
+Use a `smirkly-auth` revision that supports userver secdist via
+`AUTH_SECDIST_PATH` and the PostgreSQL alias `smirkly_auth`. Compose mounts
+`.local/auth/config_vars.secdist.yaml` at `/app/configs/config_vars.yaml`
+read-only. Keep credential values out of the YAML.
 
-| File | Consumer setting |
+The bootstrap job configures KV v2 at `secret/` and grants the `smirkly-auth`
+AppRole read access to `secret/data/smirkly-auth`. OpenBao Agent uses the
+AppRole and renders two files in a Docker volume with owner `100:10001`
+and mode `0440`. Auth mounts the volume read-only at
+`/run/secrets/smirkly-auth`. The service runs as UID `10001` and reads the
+files through group `10001`. It receives no root token or AppRole credentials.
+
+| Auth runtime setting | Container path | Source |
+|---|---|---|
+| `AUTH_SECDIST_PATH` | `/run/secrets/smirkly-auth/secdist.json` | OpenBao Agent |
+| `AUTH_JWT_PRIVATE_KEY_PATH` | `/run/secrets/smirkly-auth/jwt_private_key.pem` | OpenBao Agent |
+| `AUTH_JWT_PUBLIC_KEY_PATH` | `/app/configs/secrets/auth_jwt_public.pem` | Read-only public PEM from `.local/auth/secrets` |
+
+### Secdist fields
+
+The seed filenames below are relative to `.local/openbao/seeds`.
+
+| Field in `secdist.json` | Source |
 |---|---|
-| `/run/secrets/smirkly-auth/postgres_password` | PostgreSQL credentials |
-| `/run/secrets/smirkly-auth/jwt_private_key.pem` | JWT signing key |
-| `/run/secrets/smirkly-auth/smtp_password` | SMTP credential |
-| `/run/secrets/smirkly-auth/refresh_token_pepper` | refresh-token hashing pepper |
-| `/run/secrets/smirkly-auth/verification_code_pepper` | verification-code hashing pepper |
+| `auth.refresh_token_pepper` | `refresh_token_pepper` |
+| `auth.verification_code_pepper` | `verification_code_pepper` |
+| `auth.smtp_password` | `smtp_password` |
+| `postgresql_settings.databases.smirkly_auth[0].shard_number` | Integer `0` |
+| `postgresql_settings.databases.smirkly_auth[0].hosts[0]` | PostgreSQL DSN for `smirkly-postgres:5432/smirkly_auth`, using `postgres_password` |
 
-Application containers do not mount these files yet. The auth integration must
-add explicit file-based configuration before replacing its existing local
-configuration. A missing or empty secret must make the application fail during
-startup rather than silently use a default.
+PostgreSQL initialization and the migration job read the same
+`.local/openbao/seeds/postgres_password` file. For an existing database, keep
+the seed synchronized with the password of the `smirkly_auth` role. Changing
+the seed alone does not update a role in an existing volume.
 
-Seed material is generated under ignored `.local/openbao/seeds`. AppRole
-credentials and rendered files live in Docker volumes and must never be
-committed. Production must replace dev mode, the fixed root token, unlimited
-SecretID lifetime, and plaintext local HTTP with an operated OpenBao deployment.
+### Existing installations
+
+`make init` creates the new runtime YAML separately and preserves the old
+`.local/auth/config_vars.yaml`, seed files, and JWT key pair. Before the
+first start, compare the effective values previously used by auth against
+the seed files. A previous foundation run may have created independent seeds.
+Keep a private backup and reconcile differences manually.
+
+| Previous YAML setting | Seed file | What to preserve |
+|---|---|---|
+| `AUTH_REFRESH_TOKEN_PEPPER` | `refresh_token_pepper` | Exact original value for existing refresh and password reset tokens |
+| `AUTH_VERIFICATION_CODE_PEPPER` | `verification_code_pepper` | Exact original value for pending verification codes |
+| `AUTH_SMTP_APP_PASSWORD` | `smtp_password` | The current relay password if you customized SMTP |
+| `postgres-dbconnection` | `postgres_password` | The database role password only |
+
+Review the imported settings in `.local/auth/config_vars.secdist.yaml`.
+If the JWT private key is missing or the pair does not match, restore the
+matching pair before retrying `make init`. A missing public key can be
+regenerated from the existing private key.
+Keep the legacy YAML private because it still contains credentials.
+
+After editing seeds, run `make up-secrets`. Once `openbao-agent-auth` is
+healthy, run `docker compose restart smirkly-auth` so auth loads the new
+files. Secret updates require a coordinated restart of all auth instances.
+
+This stack uses ephemeral OpenBao dev mode, a fixed local root token,
+unlimited SecretID lifetime and plain HTTP. Keep it confined to development.
