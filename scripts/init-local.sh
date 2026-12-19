@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 auth_local_dir="${root_dir}/.local/auth"
 chat_local_dir="${root_dir}/.local/chat"
 secrets_dir="${auth_local_dir}/secrets"
 openbao_seed_dir="${root_dir}/.local/openbao/seeds"
-config_path="${auth_local_dir}/config_vars.yaml"
+legacy_config_path="${auth_local_dir}/config_vars.yaml"
+config_path="${auth_local_dir}/config_vars.secdist.yaml"
 template_path="${root_dir}/services/auth/config_vars.local.example.yaml"
 chat_config_path="${chat_local_dir}/config_vars.yaml"
 chat_template_path="${root_dir}/services/chat/config_vars.local.example.yaml"
 private_key="${secrets_dir}/auth_jwt_private.pem"
 public_key="${secrets_dir}/auth_jwt_public.pem"
-openbao_postgres_password="${openbao_seed_dir}/postgres_password"
-openbao_smtp_password="${openbao_seed_dir}/smtp_password"
-openbao_refresh_token_pepper="${openbao_seed_dir}/refresh_token_pepper"
-openbao_verification_code_pepper="${openbao_seed_dir}/verification_code_pepper"
 
 command -v openssl >/dev/null 2>&1 || {
   printf 'openssl is required to generate local JWT keys\n' >&2
@@ -26,15 +24,38 @@ install -d -m 0700 "${secrets_dir}" "${chat_local_dir}" \
   "${openbao_seed_dir}"
 
 if [[ ! -f "${config_path}" ]]; then
-  install -m 0600 "${template_path}" "${config_path}"
+  if [[ -f "${legacy_config_path}" ]]; then
+    # Import simple scalar values only for keys in the new template. Never
+    # carry over legacy comments, credentials, or paths to secret files.
+    config_tmp="$(mktemp "${auth_local_dir}/config_vars.XXXXXX")"
+    trap 'rm -f "${config_tmp}"' EXIT
+    awk -F: '
+      FILENAME == ARGV[1] {
+        if ($1 !~ /^[A-Za-z][A-Za-z0-9_-]*$/ || NF < 2) next
+        value = substr($0, length($1) + 2)
+        sub(/^[[:space:]]*/, "", value)
+        sub(/[[:space:]]+#.*/, "", value)
+        sub(/[[:space:]]*$/, "", value)
+        plain = value
+        if (value ~ /^"[^"]*"$/ || value ~ /^\047[^\047]*\047$/)
+          plain = substr(value, 2, length(value) - 2)
+        if (plain !~ /^[[:alnum:]_.\/][[:alnum:]_.\/:@+ -]*$/ || plain ~ /: /) next
+        if ($1 == "dynamic-config-server-url" && plain ~ /@/) next
+        settings[$1] = value
+        next
+      }
+      $1 in settings && $1 !~ /_PATH$/ { print $1 ": " settings[$1]; next }
+      { print }
+    ' "${legacy_config_path}" "${template_path}" >"${config_tmp}"
+    install -m 0644 "${config_tmp}" "${config_path}"
+    printf '%s\n' \
+      'Review the settings migrated from .local/auth/config_vars.yaml.' \
+      'Before starting auth, verify that refresh_token_pepper and verification_code_pepper' \
+      'in .local/openbao/seeds match the old peppers to preserve sessions and pending codes.' >&2
+  else
+    install -m 0644 "${template_path}" "${config_path}"
+  fi
   printf 'created %s\n' "${config_path}"
-fi
-
-if ! grep -q '^AUTH_VERIFICATION_CODE_PEPPER:' "${config_path}"; then
-  printf '%s\n' \
-    'AUTH_VERIFICATION_CODE_PEPPER: local-development-verification-code-pepper-change-before-deployment' \
-    >>"${config_path}"
-  printf 'updated %s with AUTH_VERIFICATION_CODE_PEPPER\n' "${config_path}"
 fi
 
 if [[ ! -f "${chat_config_path}" ]]; then
@@ -54,26 +75,22 @@ if [[ ! -f "${public_key}" ]]; then
   printf 'created %s\n' "${public_key}"
 fi
 
-if [[ ! -f "${openbao_postgres_password}" ]]; then
-  printf '%s\n' 'smirkly_auth' >"${openbao_postgres_password}"
-  chmod 0600 "${openbao_postgres_password}"
-  printf 'created %s\n' "${openbao_postgres_password}"
-fi
+create_seed() {
+  local path="${openbao_seed_dir}/$1"
+  local legacy_default="${2:-}"
+  if [[ -f "${path}" ]]; then
+    return
+  fi
 
-if [[ ! -f "${openbao_smtp_password}" ]]; then
-  printf '%s\n' 'smirkly-local' >"${openbao_smtp_password}"
-  chmod 0600 "${openbao_smtp_password}"
-  printf 'created %s\n' "${openbao_smtp_password}"
-fi
+  if [[ -f "${legacy_config_path}" && -n "${legacy_default}" ]]; then
+    printf '%s\n' "${legacy_default}" >"${path}"
+  else
+    openssl rand -hex 32 >"${path}"
+  fi
+  printf 'created %s\n' "${path}"
+}
 
-if [[ ! -f "${openbao_refresh_token_pepper}" ]]; then
-  openssl rand -hex 32 >"${openbao_refresh_token_pepper}"
-  chmod 0600 "${openbao_refresh_token_pepper}"
-  printf 'created %s\n' "${openbao_refresh_token_pepper}"
-fi
-
-if [[ ! -f "${openbao_verification_code_pepper}" ]]; then
-  openssl rand -hex 32 >"${openbao_verification_code_pepper}"
-  chmod 0600 "${openbao_verification_code_pepper}"
-  printf 'created %s\n' "${openbao_verification_code_pepper}"
-fi
+create_seed postgres_password smirkly_auth
+create_seed smtp_password smirkly-local
+create_seed refresh_token_pepper
+create_seed verification_code_pepper

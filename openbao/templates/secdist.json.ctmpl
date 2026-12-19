@@ -1,0 +1,19 @@
+{{- with secret "secret/data/smirkly-auth" -}}
+{
+  "auth": {
+    "refresh_token_pepper": {{ .Data.data.refresh_token_pepper | toJSON }},
+    "verification_code_pepper": {{ .Data.data.verification_code_pepper | toJSON }},
+    "smtp_password": {{ .Data.data.smtp_password | toJSON }}
+  },
+  "postgresql_settings": {
+    "databases": {
+      "smirkly_auth": [
+        {
+          "shard_number": 0,
+          "hosts": ["postgresql://smirkly_auth:{{ .Data.data.postgres_password | urlquery | replaceAll "+" "%20" }}@smirkly-postgres:5432/smirkly_auth"]
+        }
+      ]
+    }
+  }
+}
+{{- end -}}

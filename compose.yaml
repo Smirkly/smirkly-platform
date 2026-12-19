@@ -21,11 +21,12 @@ services:
     environment:
       POSTGRES_DB: smirkly_auth
       POSTGRES_USER: smirkly_auth
-      POSTGRES_PASSWORD: smirkly_auth
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     ports:
       - 127.0.0.1:${POSTGRES_PORT:-55432}:5432
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./.local/openbao/seeds/postgres_password:/run/secrets/postgres_password:ro
     healthcheck:
       test:
         - CMD-SHELL
@@ -44,10 +45,14 @@ services:
     depends_on:
       smirkly-postgres:
         condition: service_healthy
+    volumes:
+      - ./.local/openbao/seeds/postgres_password:/run/secrets/postgres_password:ro
+    entrypoint: ["/bin/sh", "-ec"]
     command:
-      - -path=/migrations
-      - -database=postgres://smirkly_auth:smirkly_auth@smirkly-postgres:5432/smirkly_auth?sslmode=disable
-      - up
+      - |
+        PGPASSWORD="$$(cat /run/secrets/postgres_password)"
+        export PGPASSWORD
+        exec migrate -path=/migrations -database=postgres://smirkly_auth@smirkly-postgres:5432/smirkly_auth?sslmode=disable up
     networks:
       - backend
 
@@ -79,6 +84,8 @@ services:
     image: smirkly-auth:local
     restart: unless-stopped
     depends_on:
+      openbao-agent-auth:
+        condition: service_healthy
       smirkly-auth-migrate:
         condition: service_completed_successfully
       mailpit:
@@ -90,8 +97,9 @@ services:
     expose:
       - "8081"
     volumes:
-      - ./.local/auth/config_vars.yaml:/app/configs/config_vars.yaml:ro
-      - ./.local/auth/secrets:/app/configs/secrets:ro
+      - ./.local/auth/config_vars.secdist.yaml:/app/configs/config_vars.yaml:ro
+      - ./.local/auth/secrets/auth_jwt_public.pem:/app/configs/secrets/auth_jwt_public.pem:ro
+      - openbao-auth-secrets:/run/secrets/smirkly-auth:ro
       - auth-dynamic-config:/var/cache/smirkly-auth
     networks:
       - backend
@@ -240,8 +248,6 @@ services:
       - observability
 
   openbao:
-    profiles:
-      - secrets
     image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
     cap_add:
       - IPC_LOCK
@@ -266,9 +272,13 @@ services:
       - secrets
 
   openbao-bootstrap:
-    profiles:
-      - secrets
     image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
+    # Read mode 0600 seed files on Linux without widening their permissions.
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, CHOWN]
+    tmpfs:
+      - /run/bootstrap:mode=0700
     depends_on:
       openbao:
         condition: service_healthy
@@ -284,14 +294,12 @@ services:
       - ./openbao/bootstrap:/openbao/bootstrap:ro
       - ./openbao/policies:/openbao/policies:ro
       - ./.local/openbao/seeds:/openbao/seeds:ro
-      - ./.local/auth/secrets:/openbao/auth-secrets:ro
+      - ./.local/auth/secrets/auth_jwt_private.pem:/openbao/auth-secrets/auth_jwt_private.pem:ro
       - openbao-auth-approle:/openbao/approle
     networks:
       - secrets
 
   openbao-volume-init:
-    profiles:
-      - secrets
     image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
     user: "0:0"
     network_mode: none
@@ -300,26 +308,28 @@ services:
       - -ec
     command:
       - |
-        rm -f /openbao/approle/* /run/secrets/smirkly-auth/*
-        chown -R 100:1000 /openbao/approle /run/secrets/smirkly-auth
-        chmod 0700 /openbao/approle /run/secrets/smirkly-auth
+        chown 100:1000 /openbao/approle
+        chmod 0700 /openbao/approle
+        chown 100:10001 /run/secrets/smirkly-auth
+        chmod 2750 /run/secrets/smirkly-auth
     volumes:
       - openbao-auth-approle:/openbao/approle
       - openbao-auth-secrets:/run/secrets/smirkly-auth
 
   openbao-agent-auth:
-    profiles:
-      - secrets
     image: openbao/openbao:2.7.2@sha256:5046911075e137e154ce49ab051502f4ec7cf367d484ae4a4dce665d9b90561f
     depends_on:
       openbao-bootstrap:
         condition: service_completed_successfully
     environment:
       BAO_ADDR: http://openbao:8200
-    entrypoint:
-      - bao
-      - agent
-      - -config=/openbao/agent/smirkly-auth.hcl
+    user: "100:10001"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        # Discard stale files only when this agent starts, never on a repeated compose up.
+        rm -f /run/secrets/smirkly-auth/*
+        exec bao agent -config=/openbao/agent/smirkly-auth.hcl
     volumes:
       - ./openbao/agent:/openbao/agent:ro
       - ./openbao/templates:/openbao/templates:ro
@@ -329,11 +339,8 @@ services:
       test:
         - CMD-SHELL
         - >-
-          test -s /run/secrets/smirkly-auth/postgres_password &&
-          test -s /run/secrets/smirkly-auth/jwt_private_key.pem &&
-          test -s /run/secrets/smirkly-auth/smtp_password &&
-          test -s /run/secrets/smirkly-auth/refresh_token_pepper &&
-          test -s /run/secrets/smirkly-auth/verification_code_pepper
+          test -s /run/secrets/smirkly-auth/secdist.json &&
+          test -s /run/secrets/smirkly-auth/jwt_private_key.pem
       interval: 3s
       timeout: 3s
       retries: 20

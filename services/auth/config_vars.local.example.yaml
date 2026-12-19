@@ -15,19 +15,16 @@ dynamic-config-server-url: http://smirkly-config-service:8080/configs/values
 dynamic-config-service-name: smirkly-auth
 dynamic-config-update-interval: 5s
 dynamic-config-full-update-interval: 1m
-postgres-dbconnection: postgresql://smirkly_auth:smirkly_auth@smirkly-postgres:5432/smirkly_auth
 
+AUTH_SECDIST_PATH: /run/secrets/smirkly-auth/secdist.json
 AUTH_JWT_AUDIENCE: smirkly-api
 AUTH_JWT_KEY_ID: smirkly-auth-local-rs256
-AUTH_JWT_PRIVATE_KEY_PATH: /app/configs/secrets/auth_jwt_private.pem
+AUTH_JWT_PRIVATE_KEY_PATH: /run/secrets/smirkly-auth/jwt_private_key.pem
 AUTH_JWT_PUBLIC_KEY_PATH: /app/configs/secrets/auth_jwt_public.pem
-AUTH_REFRESH_TOKEN_PEPPER: local-development-only-change-before-deployment
-AUTH_VERIFICATION_CODE_PEPPER: local-development-verification-code-pepper-change-before-deployment
 
 AUTH_SMTP_HOST: mailpit
 AUTH_SMTP_PORT: 1025
 AUTH_SMTP_TLS_MODE: none
 AUTH_SMTP_USERNAME: smirkly-local
-AUTH_SMTP_APP_PASSWORD: smirkly-local
 AUTH_SMTP_FROM_EMAIL: no-reply@smirkly.local
 AUTH_SMTP_FROM_NAME: Smirkly
