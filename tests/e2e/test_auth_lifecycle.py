@@ -164,8 +164,8 @@ class AuthLifecycleE2E(unittest.TestCase):
         suffix = uuid.uuid4().hex[:12]
         username = f"e2e_{suffix}"
         email = f"e2e-{suffix}@example.com"
-        old_password = "StrongPass123!"
-        new_password = "NewStrongPass456!"
+        old_password = f"Maple harbor {suffix}!"
+        new_password = f"Cedar lantern {suffix}!"
 
         sign_up = request(
             AUTH_BASE_URL,
