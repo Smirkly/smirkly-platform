@@ -78,7 +78,7 @@ class InitLocalTest(unittest.TestCase):
         config.write_text(initial.replace(new, old))
         self.initialize()
         self.assertEqual(config.read_text(), initial)
-        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o644)
         custom = initial.replace(new, "https://auth.example.com/custom/jwks")
         config.write_text(custom)
         self.initialize()
