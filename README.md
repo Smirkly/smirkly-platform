@@ -133,7 +133,7 @@ or generated credentials in production.
    non-secret settings in that file and keep the original JWT key pair.
 2. Before starting auth, reconcile the old values with
    [the seed files](docs/service-contracts.md#existing-installations).
-   To keep refresh tokens, password reset tokens and verification codes valid,
+   To keep password reset tokens and verification codes valid,
    transfer both original peppers exactly. Existing seed files can differ from
    the values previously used by auth. Back them up privately and resolve any
    differences manually.
@@ -141,9 +141,10 @@ or generated credentials in production.
    matches the current `smirkly_auth` role password. Initialization leaves
    existing roles unchanged.
 4. If OpenBao is already running, run `make up-secrets` to load the migrated
-   values. Start the stack with `make up`. Verify that a test session created
-   before the upgrade can refresh. Run `make test-auth-e2e` to check a new
-   account through Mailpit.
+   values. For the API v0 upgrade, stop old auth instances before migration
+   0015 and deploy matching auth and chat revisions. Existing sessions are
+   revoked. Run `make test-auth-e2e` for Mailpit and
+   `make test-auth-chat-e2e` for the TLS cookie and chat integration checks.
 
 ### Apply seed changes
 

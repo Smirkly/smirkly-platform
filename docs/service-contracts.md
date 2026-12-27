@@ -111,3 +111,19 @@ files. Secret updates require a coordinated restart of all auth instances.
 
 This stack uses ephemeral OpenBao dev mode, a fixed local root token,
 unlimited SecretID lifetime and plain HTTP. Keep it confined to development.
+
+## Auth API v0 cutover
+
+Deploy matching auth, chat and platform revisions. Stop old auth instances before
+running auth migration 0015. It revokes existing sessions and keeps their database
+records. Updated clients sign in again using `POST /api/v0/auth/token`. Chat
+validates old access JWTs until their original expiry.
+
+Chat fetches keys from `http://smirkly-auth:8080/.well-known/jwks.json`.
+`make init` updates the previous default JWKS URL in existing generated chat
+configuration. If you use a custom URL or a proxy, update its routing separately.
+
+Run `make test-auth-e2e` for the HTTP auth lifecycle and
+`make test-auth-chat-e2e` for the release check across both services. The latter
+uses a temporary trusted TLS endpoint for the test client so that its cookie jar
+enforces Secure and Path. The normal local Compose endpoints remain HTTP.

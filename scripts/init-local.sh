@@ -59,9 +59,22 @@ if [[ ! -f "${config_path}" ]]; then
 fi
 
 if [[ ! -f "${chat_config_path}" ]]; then
-  install -m 0600 "${chat_template_path}" "${chat_config_path}"
+  install -m 0644 "${chat_template_path}" "${chat_config_path}"
   printf 'created %s\n' "${chat_config_path}"
+elif [[ -f "${chat_config_path}" && ! -L "${chat_config_path}" ]] &&
+  grep -Fxq 'auth-jwks-url: http://smirkly-auth:8080/auth/v0/.well-known/jwks.json' "${chat_config_path}"; then
+  chat_config_tmp="$(mktemp "${chat_local_dir}/config_vars.XXXXXX")"
+  sed 's|^auth-jwks-url: http://smirkly-auth:8080/auth/v0/\.well-known/jwks\.json$|auth-jwks-url: http://smirkly-auth:8080/.well-known/jwks.json|' \
+    "${chat_config_path}" > "${chat_config_tmp}"
+  mv -f "${chat_config_tmp}" "${chat_config_path}"
+  printf 'updated default JWKS URL in %s\n' "${chat_config_path}"
 fi
+# This nonsecret file sits inside a private directory on the host. Chat runs
+# with a different UID and must be able to read it through the bind mount.
+if [[ -f "${chat_config_path}" && ! -L "${chat_config_path}" ]]; then
+  chmod 0644 "${chat_config_path}"
+fi
+
 
 if [[ ! -f "${private_key}" ]]; then
   if [[ -f "${public_key}" ]]; then

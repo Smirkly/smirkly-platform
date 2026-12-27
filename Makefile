@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 -include .env
 
-.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets up-foundation \
+.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e up-foundation \
 	up-observability up-secrets health-foundation down clean logs ps config \
 	validate
 
@@ -11,9 +11,11 @@ PYTHON ?= python3
 SMIRKLY_AUTH_PORT ?= 18080
 MAILPIT_HTTP_PORT ?= 8025
 AUTH_BASE_URL ?= http://127.0.0.1:$(SMIRKLY_AUTH_PORT)
+SMIRKLY_CHAT_PORT ?= 18081
+CHAT_BASE_URL ?= http://127.0.0.1:$(SMIRKLY_CHAT_PORT)
 MAILPIT_BASE_URL ?= http://127.0.0.1:$(MAILPIT_HTTP_PORT)
 
-export SMIRKLY_AUTH_PORT MAILPIT_HTTP_PORT
+export SMIRKLY_AUTH_PORT SMIRKLY_CHAT_PORT MAILPIT_HTTP_PORT
 
 help:
 	@printf '%s\n' \
@@ -21,6 +23,7 @@ help:
 	  'make up                Start auth, chat, and their dependencies' \
 	  'make up-auth-e2e       Start auth, OpenBao, PostgreSQL, migrations, and Mailpit' \
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
+	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
 	  'make test-auth-secrets Check rendered credentials and file permissions' \
 	  'make up-foundation     Start Mailpit, observability, and local OpenBao' \
 	  'make up-observability  Start the complete application and observability stack' \
@@ -44,6 +47,12 @@ test-auth-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
+
+test-auth-chat-e2e: init
+	docker compose up --build --wait --wait-timeout 90 smirkly-auth smirkly-chat
+	AUTH_BASE_URL="$(AUTH_BASE_URL)" CHAT_BASE_URL="$(CHAT_BASE_URL)" \
+	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
+	$(PYTHON) -m unittest -v tests.e2e.test_auth_chat
 
 test-auth-secrets: up-secrets
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_secdist
