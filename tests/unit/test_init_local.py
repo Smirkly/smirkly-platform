@@ -68,6 +68,22 @@ class InitLocalTest(unittest.TestCase):
         for path, data in before.items():
             self.assertTrue(path.read_bytes() == data, path.name)
 
+    def test_upgrades_only_the_old_default_chat_jwks_url(self) -> None:
+        self.initialize()
+        config = self.root / ".local/chat/config_vars.yaml"
+        new = "http://smirkly-auth:8080/.well-known/jwks.json"
+        old = "http://smirkly-auth:8080/auth/v0/.well-known/jwks.json"
+        initial = config.read_text() + "# keep this setting\n"
+        self.assertIn(new, initial)
+        config.write_text(initial.replace(new, old))
+        self.initialize()
+        self.assertEqual(config.read_text(), initial)
+        self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o600)
+        custom = initial.replace(new, "https://auth.example.com/custom/jwks")
+        config.write_text(custom)
+        self.initialize()
+        self.assertEqual(config.read_text(), custom)
+
     def test_legacy_config_imports_only_known_nonsecret_settings(self) -> None:
         keys = self.auth / "secrets"
         self.initialize()

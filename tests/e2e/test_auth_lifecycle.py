@@ -40,6 +40,7 @@ def request(
     body: Mapping[str, Any] | None = None,
     headers: Mapping[str, str] | None = None,
     timeout: float = 5,
+    opener: urllib.request.OpenerDirector | None = None,
 ) -> Response:
     payload = None
     request_headers = dict(headers or {})
@@ -55,7 +56,8 @@ def request(
     )
 
     try:
-        with urllib.request.urlopen(http_request, timeout=timeout) as response:
+        open_request = opener.open if opener else urllib.request.urlopen
+        with open_request(http_request, timeout=timeout) as response:
             return Response(response.status, dict(response.headers), response.read())
     except urllib.error.HTTPError as error:
         return Response(error.code, dict(error.headers), error.read())
@@ -94,7 +96,7 @@ def wait_for_auth() -> None:
             response = request(
                 AUTH_BASE_URL,
                 "GET",
-                "/auth/v0/.well-known/jwks.json",
+                "/.well-known/jwks.json",
             )
             if response.status == 200:
                 return
@@ -170,7 +172,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         sign_up = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/sign-up",
+            "/api/v0/auth/sign-up",
             body={
                 "username": username,
                 "email": email,
@@ -193,7 +195,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         verify = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/verify-email",
+            "/api/v0/auth/email/verify",
             body={"email": email, "code": verification_code},
         )
         assert_status(self, verify, 204)
@@ -201,8 +203,8 @@ class AuthLifecycleE2E(unittest.TestCase):
         sign_in = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/sign-in",
-            body={"username": username, "password": old_password},
+            "/api/v0/auth/token",
+            body={"type": "password", "username": username, "password": old_password},
         )
         assert_status(self, sign_in, 200)
         sign_in_body = sign_in.json()
@@ -213,7 +215,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         me = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/me",
+            "/api/v0/users/me",
             headers=bearer(first_access_token),
         )
         assert_status(self, me, 200)
@@ -222,7 +224,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         sessions = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/sessions",
+            "/api/v0/users/me/sessions",
             headers=bearer(first_access_token),
         )
         assert_status(self, sessions, 200)
@@ -236,7 +238,8 @@ class AuthLifecycleE2E(unittest.TestCase):
         refreshed = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/refresh",
+            "/api/v0/auth/token",
+            body={"type": "refresh_token"},
             headers={"Cookie": f"refresh_token={first_refresh_token}"},
         )
         assert_status(self, refreshed, 200)
@@ -250,7 +253,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         old_access = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/me",
+            "/api/v0/users/me",
             headers=bearer(first_access_token),
         )
         assert_status(self, old_access, 401)
@@ -258,7 +261,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         current_access = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/me",
+            "/api/v0/users/me",
             headers=bearer(second_access_token),
         )
         assert_status(self, current_access, 200)
@@ -267,7 +270,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         reset_request = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/password-reset/request",
+            "/api/v0/auth/password/reset/request",
             body={"email": email},
         )
         assert_status(self, reset_request, 204)
@@ -285,7 +288,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         reset_confirm = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/password-reset/confirm",
+            "/api/v0/auth/password/reset/confirm",
             body={
                 "email": email,
                 "token": reset_token,
@@ -297,7 +300,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         access_after_reset = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/me",
+            "/api/v0/users/me",
             headers=bearer(second_access_token),
         )
         assert_status(self, access_after_reset, 401)
@@ -305,16 +308,16 @@ class AuthLifecycleE2E(unittest.TestCase):
         old_password_sign_in = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/sign-in",
-            body={"username": username, "password": old_password},
+            "/api/v0/auth/token",
+            body={"type": "password", "username": username, "password": old_password},
         )
-        assert_status(self, old_password_sign_in, 401)
+        assert_status(self, old_password_sign_in, 400)
 
         new_password_sign_in = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/sign-in",
-            body={"username": username, "password": new_password},
+            "/api/v0/auth/token",
+            body={"type": "password", "username": username, "password": new_password},
         )
         assert_status(self, new_password_sign_in, 200)
         final_body = new_password_sign_in.json()
@@ -324,7 +327,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         logout = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/logout",
+            "/api/v0/auth/logout",
             headers=bearer(final_access_token),
         )
         assert_status(self, logout, 204)
@@ -332,7 +335,7 @@ class AuthLifecycleE2E(unittest.TestCase):
         access_after_logout = request(
             AUTH_BASE_URL,
             "GET",
-            "/auth/v0/me",
+            "/api/v0/users/me",
             headers=bearer(final_access_token),
         )
         assert_status(self, access_after_logout, 401)
@@ -340,10 +343,11 @@ class AuthLifecycleE2E(unittest.TestCase):
         refresh_after_logout = request(
             AUTH_BASE_URL,
             "POST",
-            "/auth/v0/refresh",
+            "/api/v0/auth/token",
+            body={"type": "refresh_token"},
             headers={"Cookie": f"refresh_token={final_refresh_token}"},
         )
-        assert_status(self, refresh_after_logout, 401)
+        assert_status(self, refresh_after_logout, 400)
 
 
 if __name__ == "__main__":
