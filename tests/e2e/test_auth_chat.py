@@ -1,8 +1,9 @@
 import base64
+from copy import copy
 import hashlib
 import http.cookiejar
 import http.client
-
+from http.cookies import SimpleCookie
 import http.server
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import uuid
 from contextlib import contextmanager
 
 from .test_auth_lifecycle import (
-    AUTH_BASE_URL, assert_status, bearer, extract, request, wait_for_auth, wait_for_mail,
+    AUTH_BASE_URL, bearer, extract, request, wait_for_auth, wait_for_mail,
 )
 
 TOKEN = "/api/v0/auth/token"
@@ -45,6 +46,10 @@ class AuthProxy(http.server.BaseHTTPRequestHandler):
                 if name.lower() not in {"connection", "transfer-encoding", "content-length"}:
                     self.send_header(name, value)
             self.send_header("Content-Length", str(len(payload)))
+            # Observe the actual request without exposing the credential in failures.
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get("refresh_token")
+            if cookie and cookie.value:
+                self.send_header("X-Test-Refresh-Sent", "yes")
             self.end_headers()
             self.wfile.write(payload)
         finally:
@@ -96,7 +101,7 @@ class AuthChatE2E(unittest.TestCase):
             def call(method, path, *, client, body=None, access=None, status=200):
                 response = request(base, method, path, body=body,
                                    headers=bearer(access) if access else None, opener=client)
-                assert_status(self, response, status)
+                self.assertEqual(response.status, status, f"{method} {path}")
                 return response
 
             def register(client):
@@ -121,7 +126,7 @@ class AuthChatE2E(unittest.TestCase):
             jar, a = new_client()
             _, b = new_client()
             _, c = new_client()
-            _, d = new_client()
+            jar_d, d = new_client()
             creds = register(a)
             other_creds = register(d)
             for client, credentials in [(a, creds), (b, creds), (c, creds), (d, other_creds)]:
@@ -133,15 +138,17 @@ class AuthChatE2E(unittest.TestCase):
             for url in (AUTH_BASE_URL + TOKEN, base + "/api/v0/users/me", base + SESSIONS):
                 probe = urllib.request.Request(url)
                 jar.add_cookie_header(probe)
-                self.assertIsNone(probe.get_header("Cookie"))
+                self.assertFalse(probe.has_header("Cookie"))
             current = access(refresh(a))
-            call("GET", "/api/v0/users/me", client=a, access=current)
+            for path in ("/api/v0/users/me", SESSIONS):
+                response = call("GET", path, client=a, access=current)
+                self.assertFalse("X-Test-Refresh-Sent" in response.headers)
             renewed = call("POST", TOKEN, client=a, access=current,
                            body={"type": "reauthentication", "password": creds["password"]})
             current = access(renewed)
             for _ in range(2):
                 response = call("DELETE", SESSIONS + "/others", client=a, access=current, status=204)
-                self.assertNotIn("Set-Cookie", response.headers)
+                self.assertFalse("Set-Cookie" in response.headers)
             for client in (b, c):
                 self.assertEqual(refresh(client, 400).json()["code"], "auth.invalid_refresh_token")
             refresh(d)
@@ -152,12 +159,21 @@ class AuthChatE2E(unittest.TestCase):
             call("GET", "/auth/v0/.well-known/jwks.json", client=a, status=404)
             self.check_chat_upgrade(current)
 
-            call("DELETE", SESSIONS, client=a, access=current, status=204)
-            self.assertFalse(list(jar))
-            refresh(a, 400)
-            token = access(refresh(d))
-            call("POST", "/api/v0/auth/logout", client=d, access=token, status=204)
-            refresh(d, 400)
+            def check_revocation(method, path, client, cookies, token):
+                saved, replay = new_client()
+                for cookie in cookies:
+                    if cookie.name == "refresh_token":
+                        saved.set_cookie(copy(cookie))
+                self.assertEqual(len(saved), 1)
+                call(method, path, client=client, access=token, status=204)
+                self.assertEqual(len(cookies), 0)
+                denied = refresh(replay, 400)
+                self.assertEqual(denied.headers.get("X-Test-Refresh-Sent"), "yes")
+                self.assertEqual(denied.json()["code"], "auth.invalid_refresh_token")
+                self.assertFalse("Set-Cookie" in denied.headers)
+
+            check_revocation("DELETE", SESSIONS, a, jar, current)
+            check_revocation("POST", "/api/v0/auth/logout", d, jar_d, access(refresh(d)))
 
     def check_chat_upgrade(self, access_token):
         parsed = urllib.parse.urlsplit(CHAT_BASE_URL)
