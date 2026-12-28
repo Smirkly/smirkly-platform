@@ -49,7 +49,9 @@ test-auth-e2e: up-auth-e2e
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
 
 test-auth-chat-e2e: init
-	docker compose up --build --wait --wait-timeout 90 smirkly-auth smirkly-chat
+	docker compose up --build --wait --wait-timeout 90 --force-recreate smirkly-chat
+	docker compose exec -T smirkly-chat grep -Fxq \
+		'auth-jwks-url: http://smirkly-auth:8080/.well-known/jwks.json' /app/configs/config_vars.yaml
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" CHAT_BASE_URL="$(CHAT_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_chat

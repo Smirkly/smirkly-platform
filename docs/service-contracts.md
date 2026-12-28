@@ -127,3 +127,9 @@ Run `make test-auth-e2e` for the HTTP auth lifecycle and
 `make test-auth-chat-e2e` for the release check across both services. The latter
 uses a temporary trusted TLS endpoint for the test client so that its cookie jar
 enforces Secure and Path. The normal local Compose endpoints remain HTTP.
+
+The full check targets the default local JWKS URL. It recreates the Chat container
+on each run to empty its key cache and waits for readiness before the first
+WebSocket handshake. Use the test stack because active Chat connections close.
+The test also keeps a separate copy of the current cookie before logout and
+revocation of all sessions, then verifies that Auth rejects each saved cookie.

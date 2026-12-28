@@ -18,12 +18,17 @@ import uuid
 from contextlib import contextmanager
 
 from .test_auth_lifecycle import (
-    AUTH_BASE_URL, bearer, extract, request, wait_for_auth, wait_for_mail,
+    AUTH_BASE_URL, bearer, extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail,
 )
 
 TOKEN = "/api/v0/auth/token"
 SESSIONS = "/api/v0/users/me/sessions"
 CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://127.0.0.1:18081")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class AuthProxy(http.server.BaseHTTPRequestHandler):
@@ -89,10 +94,13 @@ def tls_auth_proxy():
 class AuthChatE2E(unittest.TestCase):
     def test_cookie_lifecycle_and_chat(self):
         wait_for_auth()
+        # Readiness checks PostgreSQL and Redis without loading the JWKS cache.
+        wait_for_endpoint(CHAT_BASE_URL, "/health/ready")
         with tls_auth_proxy() as (base, tls):
             def new_client():
                 jar = http.cookiejar.CookieJar()
                 opener = urllib.request.build_opener(
+                    NoRedirect(),
                     urllib.request.HTTPSHandler(context=tls),
                     urllib.request.HTTPCookieProcessor(jar),
                 )
