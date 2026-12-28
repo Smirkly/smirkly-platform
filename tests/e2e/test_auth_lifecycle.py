@@ -88,27 +88,27 @@ def refresh_cookie(response: Response) -> str:
 
 
 def wait_for_auth() -> None:
+    wait_for_endpoint(AUTH_BASE_URL, "/.well-known/jwks.json")
+
+
+def wait_for_endpoint(base_url: str, path: str) -> None:
     deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
     last_error: BaseException | None = None
 
     while time.monotonic() < deadline:
         try:
-            response = request(
-                AUTH_BASE_URL,
-                "GET",
-                "/.well-known/jwks.json",
-            )
+            response = request(base_url, "GET", path)
             if response.status == 200:
                 return
             last_error = RuntimeError(
-                f"JWKS endpoint returned HTTP {response.status}: {response.text()}"
+                f"{path} returned HTTP {response.status}"
             )
         except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
             last_error = error
         time.sleep(POLL_INTERVAL_SECONDS)
 
     raise AssertionError(
-        f"smirkly-auth did not become ready at {AUTH_BASE_URL}: {last_error}"
+        f"{base_url}{path} did not become ready: {last_error}"
     )
 
 

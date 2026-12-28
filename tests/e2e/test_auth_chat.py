@@ -2,10 +2,9 @@ import base64
 import hashlib
 import http.cookiejar
 import http.client
-
 import http.server
 import os
-from pathlib import Path
+import shlex
 import ssl
 import subprocess
 import tempfile
@@ -15,14 +14,39 @@ import urllib.parse
 import urllib.request
 import uuid
 from contextlib import contextmanager
+from copy import copy
+from http.cookies import SimpleCookie
+from pathlib import Path
 
 from .test_auth_lifecycle import (
-    AUTH_BASE_URL, assert_status, bearer, extract, request, wait_for_auth, wait_for_mail,
+    AUTH_BASE_URL, bearer, extract, refresh_cookie, request, wait_for_auth,
+    wait_for_endpoint, wait_for_mail,
 )
 
 TOKEN = "/api/v0/auth/token"
 SESSIONS = "/api/v0/users/me/sessions"
 CHAT_BASE_URL = os.getenv("CHAT_BASE_URL", "http://127.0.0.1:18081")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class SessionClient:
+    def __init__(self, tls):
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            NoRedirect(),
+            urllib.request.HTTPSHandler(context=tls),
+            urllib.request.HTTPCookieProcessor(self.jar),
+        )
+
+    def refresh_cookie(self):
+        cookies = [c for c in self.jar if c.name == "refresh_token"]
+        if len(cookies) != 1 or not cookies[0].value:
+            raise AssertionError("Expected one nonempty refresh cookie")
+        return cookies[0]
 
 
 class AuthProxy(http.server.BaseHTTPRequestHandler):
@@ -45,6 +69,10 @@ class AuthProxy(http.server.BaseHTTPRequestHandler):
                 if name.lower() not in {"connection", "transfer-encoding", "content-length"}:
                     self.send_header(name, value)
             self.send_header("Content-Length", str(len(payload)))
+            # Observe the actual request without exposing the credential in failures.
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get("refresh_token")
+            if cookie and cookie.value:
+                self.send_header("X-Test-Refresh-Sent", "yes")
             self.end_headers()
             self.wfile.write(payload)
         finally:
@@ -83,20 +111,25 @@ def tls_auth_proxy():
 
 class AuthChatE2E(unittest.TestCase):
     def test_cookie_lifecycle_and_chat(self):
+        # Read the simple top-level URL from the config mounted by Compose.
+        config = subprocess.check_output(
+            ["docker", "compose", "exec", "-T", "smirkly-chat", "cat", "/app/configs/config_vars.yaml"],
+            text=True,
+        )
+        urls = [
+            shlex.split(line.partition(":")[2], comments=True)
+            for line in config.splitlines() if line.startswith("auth-jwks-url:")
+        ]
+        self.assertTrue(urls == [["http://smirkly-auth:8080/.well-known/jwks.json"]],
+                        "Chat must use the root JWKS endpoint")
         wait_for_auth()
+        # Readiness checks PostgreSQL and Redis without loading the JWKS cache.
+        wait_for_endpoint(CHAT_BASE_URL, "/health/ready")
         with tls_auth_proxy() as (base, tls):
-            def new_client():
-                jar = http.cookiejar.CookieJar()
-                opener = urllib.request.build_opener(
-                    urllib.request.HTTPSHandler(context=tls),
-                    urllib.request.HTTPCookieProcessor(jar),
-                )
-                return jar, opener
-
             def call(method, path, *, client, body=None, access=None, status=200):
                 response = request(base, method, path, body=body,
-                                   headers=bearer(access) if access else None, opener=client)
-                assert_status(self, response, status)
+                                   headers=bearer(access) if access else None, opener=client.opener)
+                self.assertEqual(response.status, status, f"{method} {path}")
                 return response
 
             def register(client):
@@ -112,52 +145,67 @@ class AuthChatE2E(unittest.TestCase):
                 return creds
 
             def refresh(client, status=200):
-                return call("POST", TOKEN, client=client, body={"type": "refresh_token"},
-                            status=status)
+                previous = client.refresh_cookie().value
+                response = call("POST", TOKEN, client=client, body={"type": "refresh_token"},
+                                status=status)
+                self.assertEqual(response.headers.get("X-Test-Refresh-Sent"), "yes")
+                if status == 200:
+                    issued = refresh_cookie(response)
+                    # Compare as booleans to keep credentials out of assertion messages.
+                    self.assertTrue(issued != previous and issued == client.refresh_cookie().value)
+                else:
+                    self.assertEqual(response.json()["code"], "auth.invalid_refresh_token")
+                    self.assertFalse("Set-Cookie" in response.headers)
+                return response
 
             def access(response):
                 return response.json()["tokens"]["access_token"]
 
-            jar, a = new_client()
-            _, b = new_client()
-            _, c = new_client()
-            _, d = new_client()
-            creds = register(a)
-            other_creds = register(d)
-            for client, credentials in [(a, creds), (b, creds), (c, creds), (d, other_creds)]:
-                call("POST", TOKEN, client=client, body={"type": "password", **credentials})
+            def check_revocation(method, path, client, token):
+                replay = SessionClient(tls)
+                replay.jar.set_cookie(copy(client.refresh_cookie()))
+                call(method, path, client=client, access=token, status=204)
+                self.assertEqual(len(client.jar), 0)
+                refresh(replay, 400)
 
-            cookie = next(iter(jar))
+            current_device = SessionClient(tls)
+            other_devices = [SessionClient(tls), SessionClient(tls)]
+            other_user = SessionClient(tls)
+            creds = register(current_device)
+            for device in [current_device, *other_devices]:
+                call("POST", TOKEN, client=device, body={"type": "password", **creds})
+            other_creds = register(other_user)
+            call("POST", TOKEN, client=other_user, body={"type": "password", **other_creds})
+
+            cookie = current_device.refresh_cookie()
             self.assertTrue(cookie.secure)
             self.assertEqual(cookie.path, TOKEN)
             for url in (AUTH_BASE_URL + TOKEN, base + "/api/v0/users/me", base + SESSIONS):
                 probe = urllib.request.Request(url)
-                jar.add_cookie_header(probe)
-                self.assertIsNone(probe.get_header("Cookie"))
-            current = access(refresh(a))
-            call("GET", "/api/v0/users/me", client=a, access=current)
-            renewed = call("POST", TOKEN, client=a, access=current,
+                current_device.jar.add_cookie_header(probe)
+                self.assertFalse(probe.has_header("Cookie"))
+            current = access(refresh(current_device))
+            for path in ("/api/v0/users/me", SESSIONS):
+                response = call("GET", path, client=current_device, access=current)
+                self.assertFalse("X-Test-Refresh-Sent" in response.headers)
+            renewed = call("POST", TOKEN, client=current_device, access=current,
                            body={"type": "reauthentication", "password": creds["password"]})
             current = access(renewed)
             for _ in range(2):
-                response = call("DELETE", SESSIONS + "/others", client=a, access=current, status=204)
-                self.assertNotIn("Set-Cookie", response.headers)
-            for client in (b, c):
-                self.assertEqual(refresh(client, 400).json()["code"], "auth.invalid_refresh_token")
-            refresh(d)
-            current = access(refresh(a))
+                response = call("DELETE", SESSIONS + "/others", client=current_device, access=current, status=204)
+                self.assertFalse("Set-Cookie" in response.headers)
+            for device in other_devices:
+                refresh(device, 400)
+            refresh(other_user)
+            current = access(refresh(current_device))
 
-            jwks = call("GET", "/.well-known/jwks.json", client=a).json()
+            jwks = call("GET", "/.well-known/jwks.json", client=current_device).json()
             self.assertTrue(jwks["keys"])
-            call("GET", "/auth/v0/.well-known/jwks.json", client=a, status=404)
+            call("GET", "/auth/v0/.well-known/jwks.json", client=current_device, status=404)
             self.check_chat_upgrade(current)
 
-            call("DELETE", SESSIONS, client=a, access=current, status=204)
-            self.assertFalse(list(jar))
-            refresh(a, 400)
-            token = access(refresh(d))
-            call("POST", "/api/v0/auth/logout", client=d, access=token, status=204)
-            refresh(d, 400)
+            check_revocation("DELETE", SESSIONS, current_device, current)
+            check_revocation("POST", "/api/v0/auth/logout", other_user, access(refresh(other_user)))
 
     def check_chat_upgrade(self, access_token):
         parsed = urllib.parse.urlsplit(CHAT_BASE_URL)
