@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 -include .env
 
-.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-devices-e2e up-foundation \
+.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-access-e2e test-auth-devices-e2e up-foundation \
 	up-observability up-secrets health-foundation down clean logs ps config \
 	validate
 
@@ -25,6 +25,7 @@ help:
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
+	  'make test-auth-access-e2e Check two Chat instances in a disposable project' \
 	  'make test-auth-secrets Check rendered credentials and file permissions' \
 	  'make up-foundation     Start Mailpit, observability, and local OpenBao' \
 	  'make up-observability  Start the complete application and observability stack' \
@@ -52,6 +53,10 @@ test-auth-e2e: up-auth-e2e
 test-auth-devices-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_devices
+
+test-auth-access-e2e:
+	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" SMIRKLY_CHAT_CONTEXT="$(SMIRKLY_CHAT_CONTEXT)" \
+	PYTHON="$(PYTHON)" ./tests/e2e/run-access.sh
 
 test-auth-chat-e2e: init
 	docker compose up --build --wait --wait-timeout 90 --force-recreate smirkly-chat
@@ -92,12 +97,14 @@ config:
 	docker compose --profile observability config
 
 validate:
+	bash -n tests/e2e/run-access.sh
 	bash -n scripts/init-local.sh
 	bash -n scripts/check-foundation.sh
 	sh -n openbao/bootstrap/bootstrap.sh
 	$(PYTHON) -m compileall -q tests
 	$(PYTHON) -m unittest discover -s tests/unit
 	docker compose --env-file .env.example --profile observability config --quiet
+	docker compose -f compose.yaml -f tests/e2e/compose.access.yaml config --quiet
 	jq empty observability/grafana/dashboards/smirkly-auth.json
 	docker run --rm --entrypoint promtool \
 	  --volume "$(CURDIR)/observability/prometheus:/etc/prometheus:ro" \

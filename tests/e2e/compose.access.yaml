@@ -1,0 +1,20 @@
+# Used only by run-access.sh, with a unique project and fresh local secrets.
+services:
+  smirkly-postgres:
+    ports: !reset []
+  smirkly-chat-postgres:
+    ports: !reset []
+  openbao:
+    ports: !reset []
+  mailpit:
+    ports: !override ["127.0.0.1::8025"]
+  smirkly-auth-migrate:
+    image: ${COMPOSE_PROJECT_NAME}-auth-migrate
+  smirkly-chat-migrate:
+    image: ${COMPOSE_PROJECT_NAME}-chat-migrate
+  smirkly-auth:
+    image: ${COMPOSE_PROJECT_NAME}-auth
+    ports: !override ["127.0.0.1::8080"]
+  smirkly-chat:
+    image: ${COMPOSE_PROJECT_NAME}-chat
+    ports: !override ["127.0.0.1::8080"]
