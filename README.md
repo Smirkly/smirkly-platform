@@ -94,6 +94,13 @@ make test-auth-e2e \
   MAILPIT_HTTP_PORT=28025
 ```
 
+## Devices and security mail
+
+Use `make test-auth-devices-e2e` for the HTTPS device and Mailpit checks with
+Auth migration 0017. This uses the local Auth stack and independent Secure
+cookie jars. It checks account isolation, device recognition, family rotation,
+alert delivery, forgetting a binding and remote logout.
+
 ## Infrastructure foundation
 
 The infrastructure foundation can run without building or starting auth or chat:

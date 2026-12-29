@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 -include .env
 
-.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e up-foundation \
+.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-devices-e2e up-foundation \
 	up-observability up-secrets health-foundation down clean logs ps config \
 	validate
 
@@ -24,6 +24,7 @@ help:
 	  'make up-auth-e2e       Start auth, OpenBao, PostgreSQL, migrations, and Mailpit' \
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
+	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
 	  'make test-auth-secrets Check rendered credentials and file permissions' \
 	  'make up-foundation     Start Mailpit, observability, and local OpenBao' \
 	  'make up-observability  Start the complete application and observability stack' \
@@ -47,6 +48,10 @@ test-auth-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
+
+test-auth-devices-e2e: up-auth-e2e
+	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
+	$(PYTHON) -m unittest -v tests.e2e.test_auth_devices
 
 test-auth-chat-e2e: init
 	docker compose up --build --wait --wait-timeout 90 --force-recreate smirkly-chat
