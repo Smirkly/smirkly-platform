@@ -89,6 +89,7 @@ class OperationsE2E(ChatClients):
         self.assertTrue(all(set(key) == {"kid", "alg", "use", "kty", "n", "e"} for key in keys))
 
     def test_planned_overlap_and_emergency_removal(self):
+        compose("restart", "--timeout", "3", "smirkly-chat")
         warm, cold = chat_instances()
         desk, phone, replay, recovery = [self.client() for _ in range(4)]
         owner = self.register(desk)
@@ -188,3 +189,62 @@ class OperationsE2E(ChatClients):
                      "BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY"]
         if any(value in logs or value in metrics for value in sensitive):
             self.fail("Telemetry included sensitive data")
+
+    def test_backup_cannot_restore_revoked_access(self):
+        client = self.client()
+        owner = self.register(client)
+        login = self.login(client, owner, DESKTOP)
+        saved = self.client()
+        saved.jar.set_cookie(copy(client.refresh_cookie()))
+        db = ("exec", "-T", "smirkly-postgres")
+        user = ("-U", "smirkly_auth")
+        target = (*user, "-d", "smirkly_auth")
+        dump = "/tmp/recovery-test.dump"
+        compose(*db, "pg_dump", *target, "--format=custom", "--file", dump)
+        self.call("DELETE", f"{SESSIONS}/{login['session_id']}", status=204,
+                  client=client, access=login["tokens"]["access_token"])
+        self.refresh(saved, 400)
+        self.call("GET", ME, client=saved, access=login["tokens"]["access_token"], status=401)
+        compose("stop", "--timeout", "3", "smirkly-auth")
+        # Restore to a new database, keep the old one until project teardown.
+        restored = (*user, "-d", "auth_quarantine")
+        compose(*db, "createdb", *user, "auth_quarantine")
+        compose(*db, "pg_restore", *restored, "--single-transaction", "--exit-on-error", dump)
+        psql = ("psql", "-XAtq", "-v", "ON_ERROR_STOP=1")
+        self.assertEqual(compose(*db, *psql, *restored, stdin=(
+            f"SELECT count(*) FROM sessions WHERE id='{uuid.UUID(login['session_id'])}' "
+            "AND revoked_at IS NULL;"
+        )), "1")
+        guard = Path(__file__).with_name("quarantine.sql").read_text()
+        compose(*db, *psql, *restored, stdin=guard)
+        compose(*db, *psql, *user, "-d", "postgres", stdin="""
+            ALTER DATABASE smirkly_auth RENAME TO before_recovery;
+            ALTER DATABASE auth_quarantine RENAME TO smirkly_auth;
+        """)
+        compose("start", "smirkly-auth")
+        wait_for_endpoint(self.monitor, "/health/ready")
+        self.refresh(saved, 400)
+        self.call("GET", ME, client=saved, access=login["tokens"]["access_token"], status=401)
+        for url in chat_instances():
+            self.denied(url, login)
+        self.login(self.client(), owner, DESKTOP)
+
+    def test_dependency_outages(self):
+        client = self.client()
+        login = self.login(client, self.register(client), DESKTOP)
+        compose("pause", "openbao")
+        try:
+            self.call("GET", ME, client=client, access=login["tokens"]["access_token"])
+            self.check_keys(client, key_id(login))
+        finally:
+            compose("unpause", "openbao")
+        compose("pause", "smirkly-postgres")
+        try:
+            degraded = request(self.monitor, "GET", "/health/ready", timeout=12)
+            self.assertEqual(degraded.status, 503)
+            self.assertFalse(degraded.json()["checks"]["postgres"]["ok"])
+            self.assertEqual(request(self.monitor, "GET", "/health/live").status, 200)
+        finally:
+            compose("unpause", "smirkly-postgres")
+        wait_for_endpoint(self.monitor, "/health/ready")
+        self.refresh(client)
