@@ -94,6 +94,32 @@ make test-auth-e2e \
   MAILPIT_HTTP_PORT=28025
 ```
 
+## Devices and Chat revocation
+
+Use `make test-auth-devices-e2e` for the HTTPS device and Mailpit checks with
+Auth migration 0017. This uses the local Auth stack and independent Secure
+cookie jars. It checks account isolation, device recognition, family rotation,
+alert delivery, forgetting a binding and remote logout.
+
+The full check also needs [compatible Auth and Chat revisions](docs/service-contracts.md#devices-and-chat-access),
+Compose 2.24.4 or newer and the same WebSocket client as the Chat tests.
+
+```bash
+python3 -m venv .local/access-venv
+.local/access-venv/bin/python -m pip install websockets==12.0
+make test-auth-access-e2e PYTHON=.local/access-venv/bin/python
+```
+
+This command creates a disposable Compose project with fresh keys, databases,
+OpenBao, Mailpit and two Chat replicas on random loopback ports. It runs the
+existing cold JWKS and HTTPS tests, then checks live WebSocket delivery on
+each instance before and after a remote revocation. A fixture creates a
+conversation and two memberships directly in the disposable Chat database
+because Chat has no creation API. All message assertions use WebSockets.
+Delivery is local to each replica. The test pauses its own Auth, restores
+it and restarts both Chat replicas. It checks the 30-second cutoff using a
+monotonic clock and removes the project and volumes on exit.
+
 ## Infrastructure foundation
 
 The infrastructure foundation can run without building or starting auth or chat:

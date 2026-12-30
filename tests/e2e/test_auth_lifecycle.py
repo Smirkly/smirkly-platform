@@ -153,7 +153,7 @@ def wait_for_mail(*, recipient: str, subject: str) -> str:
 def extract(pattern: str, text: str, value_name: str) -> str:
     match = re.search(pattern, text)
     if not match:
-        raise AssertionError(f"could not extract {value_name} from email: {text}")
+        raise AssertionError(f"could not extract {value_name} from email")
     return match.group(1)
 
 
