@@ -135,6 +135,13 @@ This starts Mailpit, Prometheus, Grafana, and the OpenBao development stack.
 The health check covers the foundation endpoints and the files rendered by
 OpenBao Agent.
 
+## Credential rotation and recovery
+
+Use the [isolated operations drill](docs/auth-operations.md) for a planned
+key change, emergency retirement, dependency outages and backup restoration.
+Run `make test-auth-ops-e2e` with the same Python environment as the access
+suite. The drill uses fresh credentials and its own temporary volumes.
+
 ## Local secrets
 
 `make init` creates the service configs, an RSA key pair under
