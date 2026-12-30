@@ -117,8 +117,10 @@ each instance before and after a remote revocation. A fixture creates a
 conversation and two memberships directly in the disposable Chat database
 because Chat has no creation API. All message assertions use WebSockets.
 Delivery is local to each replica. The test pauses its own Auth, restores
-it and restarts both Chat replicas. It checks the 30-second cutoff using a
-monotonic clock and removes the project and volumes on exit.
+it and checks that allowed clients resume on the same sockets while revoked
+clients lose access. It restarts both Chat replicas and checks the revoked
+credential again. It measures the 30-second cutoff with a monotonic clock
+and removes the project and volumes on exit.
 
 ## Infrastructure foundation
 

@@ -151,8 +151,10 @@ clients. Chat presents only the access Bearer. Auth returns 204 while that
 JWT and its session family are live, including across normal refresh.
 Revocation denies new handshakes and stops existing access within 30 seconds.
 Chat returns HTTP 401 for a denied handshake and 503 for unavailable status.
-On existing sockets, 4401 signals revocation, 1008 expiry and 1011 unavailable
-status. Clients can retry temporary outages with backoff.
+On existing sockets, 4401 signals revocation and 1008 signals expiry. While
+status is unavailable Chat suspends delivery, rejects commands with
+`chat.access_unavailable` and retries Auth. It resumes authorized connections
+only after a fresh success. Clients can retry temporary failures with backoff.
 
 The cutoff requires every Chat replica to run the new version. Rolling Chat
 back restores offline JWT acceptance until expiry. Rolling Auth back first
