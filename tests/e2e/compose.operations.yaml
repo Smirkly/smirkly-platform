@@ -2,3 +2,5 @@
 services:
   smirkly-auth:
     ports: !override ["127.0.0.1::8080", "127.0.0.1::8081"]
+  smirkly-chat:
+    ports: !override ["127.0.0.1::8080", "127.0.0.1::8082"]

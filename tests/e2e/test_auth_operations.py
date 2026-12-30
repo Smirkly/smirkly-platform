@@ -12,6 +12,7 @@ import time
 import unittest
 import uuid
 
+from . import test_auth_chat, test_auth_lifecycle
 from .test_auth_chat import SESSIONS
 from .test_auth_devices import DESKTOP, PHONE
 from .test_auth_lifecycle import extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail
@@ -49,10 +50,17 @@ class OperationsE2E(ChatClients):
         self.assertEqual(os.environ["COMPOSE_PROJECT_NAME"], project)
         self.assertEqual(Path(os.environ["COMPOSE_FILE"].split(":")[0]), scratch / "compose.yaml")
         self.assertEqual(scratch.parent, Path(__file__).resolve().parents[2] / ".local")
-        self.monitor = "http://" + compose("port", "smirkly-auth", "8081")
         self.scratch = scratch
+        self.refresh_endpoints()
         super().setUp()
+
+    def refresh_endpoints(self):
+        # Docker may reassign ephemeral host ports after a restart.
+        url = "http://" + compose("port", "smirkly-auth", "8080")
+        test_auth_chat.AUTH_BASE_URL = test_auth_lifecycle.AUTH_BASE_URL = url
+        self.monitor = "http://" + compose("port", "smirkly-auth", "8081")
         wait_for_endpoint(self.monitor, "/health/ready")
+        wait_for_auth()
 
     def update(self, data):
         before = bao("read -format=json secret/data/smirkly-auth")["data"]["metadata"]["version"]
@@ -80,8 +88,7 @@ class OperationsE2E(ChatClients):
 
     def restart(self):
         compose("restart", "--timeout", "2", "smirkly-auth")
-        wait_for_endpoint(self.monitor, "/health/ready")
-        wait_for_auth()
+        self.refresh_endpoints()
 
     def check_keys(self, client, *kids):
         keys = self.call("GET", JWT_PATH, client=client).json()["keys"]
@@ -175,6 +182,13 @@ class OperationsE2E(ChatClients):
             self.denied(url, old)
             self.disconnected(sock, started, 4401)
             self.open(url, current)[0].close()
+        for i in ("1", "2"):
+            monitor = "http://" + compose("port", "--index", i, "smirkly-chat", "8082")
+            metrics = request(monitor, "GET", "/service/monitor").text()
+            for family in ("chat_auth_jwks_refreshes_total",
+                           "chat_auth_revocation_upper_bound_seconds_count"):
+                self.assertTrue(any(line.startswith(family + " ") and float(line.split()[-1]) >= 1
+                                    for line in metrics.splitlines()), f"Missing {family}")
         self.refresh(repeat)
         self.assertFalse("device_binding" in self.login(self.client(), owner, device))
         compose("restart", "--timeout", "3", "smirkly-chat")
@@ -222,7 +236,7 @@ class OperationsE2E(ChatClients):
             ALTER DATABASE auth_quarantine RENAME TO smirkly_auth;
         """)
         compose("start", "smirkly-auth")
-        wait_for_endpoint(self.monitor, "/health/ready")
+        self.refresh_endpoints()
         self.refresh(saved, 400)
         self.call("GET", ME, client=saved, access=login["tokens"]["access_token"], status=401)
         for url in chat_instances():
@@ -248,6 +262,37 @@ class OperationsE2E(ChatClients):
             compose("unpause", "smirkly-postgres")
         wait_for_endpoint(self.monitor, "/health/ready")
         self.refresh(client)
+
+    def test_mail_retries_after_outage(self):
+        client = self.client()
+        suffix = uuid.uuid4().hex[:12]
+        recipient = f"smtp-{suffix}@example.com"
+
+        def metric(name, condition=""):
+            text = request(self.monitor, "GET", "/service/monitor").text()
+            return sum(float(line.split()[-1]) for line in text.splitlines()
+                       if line.startswith(name) and condition in line)
+
+        counter = "auth_email_outbox_deliveries_total"
+        retries = metric(counter, 'result="retry_scheduled"')
+        compose("stop", "--timeout", "3", "mailpit")
+        try:
+            self.call("POST", "/api/v0/auth/sign-up", client=client, status=201,
+                      body={"email": recipient, "username": f"smtp_{suffix}",
+                            "password": f"Lantern sugar {suffix}!"})
+            deadline = time.monotonic() + 40
+            while metric(counter, 'result="retry_scheduled"') <= retries:
+                self.assertLess(time.monotonic(), deadline, "Missing SMTP retry")
+                time.sleep(0.5)
+        finally:
+            compose("start", "mailpit")
+            test_auth_lifecycle.MAILPIT_BASE_URL = "http://" + compose("port", "mailpit", "8025")
+        code = extract(r"Your verification code:\s*([0-9]{6})",
+                       wait_for_mail(recipient=recipient, subject="Smirkly verification code"), "code")
+        self.call("POST", "/api/v0/auth/email/verify", client=client, status=204,
+                  body={"email": recipient, "code": code})
+        self.assertGreater(metric("auth_email_outbox_enqueue_to_acceptance_seconds_count"), 0)
+        self.assertGreater(metric("auth_email_outbox_last_poll_unixtime"), 0)
 
     def test_telemetry_uses_routes_and_trace_ids(self):
         marker = secrets.token_hex(18)
