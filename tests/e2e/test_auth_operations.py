@@ -77,6 +77,7 @@ class OperationsE2E(ChatClients):
                                    "sh", "-ec", 'test -s "$1" && cat "$1"', "read", RENDERED + name)
                 auth = json.loads(read("secdist.json"))["auth"]
                 if (auth.get("rotation") == data["rotation"]
+                        and auth["totp_key"] == data["totp_key"]
                         and auth["refresh_token_pepper"] == data["refresh_token_pepper"]
                         and auth["verification_code_pepper"] == data["verification_code_pepper"]
                         and read("jwt_private_key.pem") == data["jwt_private_key"].strip()):
@@ -212,7 +213,7 @@ class OperationsE2E(ChatClients):
         sensitive = [owner["email"], owner["password"], old["device_binding"], token,
                      old["tokens"]["access_token"], phone.refresh_cookie().value,
                      active["refresh_token_pepper"], active["verification_code_pepper"],
-                     "BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY"]
+                     active["totp_key"], "BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY"]
         if any(value in logs or value in metrics for value in sensitive):
             self.fail("Telemetry included sensitive data")
 
