@@ -63,9 +63,7 @@ def connect(url, login):
                        open_timeout=5, close_timeout=2, compression=None)
 
 
-@unittest.skipUnless(os.getenv("COMPOSE_PROJECT_NAME", "").startswith("smirkly-access-"),
-                     "requires make test-auth-access-e2e")
-class ChatAccessE2E(HttpsAuthCase):
+class ChatClients(HttpsAuthCase):
     def open(self, url, login):
         socket = connect(url, login)
         self.addCleanup(socket.close)
@@ -116,6 +114,10 @@ class ChatAccessE2E(HttpsAuthCase):
 
         return groups
 
+
+@unittest.skipUnless(os.getenv("COMPOSE_PROJECT_NAME", "").startswith("smirkly-access-"),
+                     "requires make test-auth-access-e2e")
+class ChatAccessE2E(ChatClients):
     def test_device_revocation_stops_delivery_on_both_instances(self):
         from websockets.exceptions import ConnectionClosed
 
