@@ -42,7 +42,7 @@ class AuthSecdistTest(unittest.TestCase):
 
     def test_rendered_credentials(self) -> None:
         data = json.loads(read_as_auth("cat", f"{RENDERED}/secdist.json"))
-        for name in ("refresh_token_pepper", "verification_code_pepper", "smtp_password"):
+        for name in ("refresh_token_pepper", "verification_code_pepper", "totp_key", "smtp_password"):
             self.assertTrue(data["auth"][name] == seed(name), f"incorrect auth.{name}")
 
         db, = data["postgresql_settings"]["databases"]["smirkly_auth"]

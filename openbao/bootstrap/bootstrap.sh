@@ -4,7 +4,7 @@ umask 077
 
 # Strip only trailing newlines, as PostgreSQL does for POSTGRES_PASSWORD_FILE.
 # Use file arguments so the credentials never appear in the bao command line.
-for name in postgres_password smtp_password refresh_token_pepper verification_code_pepper; do
+for name in postgres_password smtp_password refresh_token_pepper verification_code_pepper totp_key; do
   value="$(cat "/openbao/seeds/$name")"
   case "$value" in
     *[![:space:]]*) ;;
@@ -36,6 +36,7 @@ bao kv put secret/smirkly-auth \
   postgres_password=@/run/bootstrap/postgres_password \
   smtp_password=@/run/bootstrap/smtp_password \
   refresh_token_pepper=@/run/bootstrap/refresh_token_pepper \
+  totp_key=@/run/bootstrap/totp_key \
   verification_code_pepper=@/run/bootstrap/verification_code_pepper \
   jwt_private_key=@/openbao/auth-secrets/auth_jwt_private.pem
 

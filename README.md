@@ -96,6 +96,12 @@ make test-auth-e2e \
 
 ## Devices and Chat revocation
 
+Use `make test-auth-mfa-e2e` with Auth migration 0018 for TOTP activation,
+one-time recovery, trusted sign-in and HTTPS session revocation. Run
+`make init` and refresh the local OpenBao stack with `make up-secrets`
+before upgrading a pre-MFA checkout. Preserve the `totp_key` seed with
+your protected backups. Losing it prevents verification of existing seeds.
+
 Use `make test-auth-devices-e2e` for the HTTPS device and Mailpit checks with
 Auth migration 0017. This uses the local Auth stack and independent Secure
 cookie jars. It checks account isolation, device recognition, family rotation,
