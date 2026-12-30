@@ -248,3 +248,23 @@ class OperationsE2E(ChatClients):
             compose("unpause", "smirkly-postgres")
         wait_for_endpoint(self.monitor, "/health/ready")
         self.refresh(client)
+
+    def test_telemetry_uses_routes_and_trace_ids(self):
+        marker = secrets.token_hex(18)
+        response = self.call("GET", JWT_PATH + "?code=" + marker, client=self.client())
+        trace_headers = {name.lower(): value for name, value in response.headers.items()}
+        trace = trace_headers.get("x-yatraceid") or trace_headers.get("x-trace-id")
+        if not trace and "traceparent" in trace_headers:
+            trace = trace_headers["traceparent"].split("-")[1]
+        self.assertTrue(trace, "Missing response trace context")
+        metrics = request(self.monitor, "GET", "/service/monitor").text()
+        logs = compose("logs", "--no-color", "smirkly-auth")
+        self.assertTrue(trace in logs, "No structured log for the response trace")
+        self.assertFalse(marker in logs or marker in metrics, "Query string escaped into telemetry")
+        for family in ("http_handler_rps", "http_handler_timings", "http_handler_reply_codes"):
+            samples = [line for line in metrics.splitlines()
+                       if line.startswith(family) and 'http_handler="handler-auth-jwks"' in line]
+            self.assertTrue(samples, f"Missing bounded JWKS observations for {family}")
+            if family.endswith("timings"):
+                for p in ("p95", "p99"):
+                    self.assertTrue(any(f'percentile="{p}"' in sample for sample in samples))
