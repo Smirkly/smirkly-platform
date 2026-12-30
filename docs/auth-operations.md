@@ -35,7 +35,10 @@ revisions, enabled suites, schema version, test counts, elapsed cutoff times,
 and any skipped paths. The shortened emergency test deliberately retires old
 credentials early. A planned retirement must wait the full windows in the
 [Auth runbook](https://github.com/Smirkly/smirkly-auth/blob/main/docs/rotation.md).
-The test restore contains unchanged account credentials. Reconcile all
+On schema 0018 and later the drill also clears device trust, action proofs,
+pending TOTP enrollments and recovery codes. Enrolled factors and failure
+counters remain in place. The test restore contains unchanged passwords.
+Reconcile all
 post-backup password, account, MFA and trust changes before a real cutover.
 
 ## Delivering a rotation

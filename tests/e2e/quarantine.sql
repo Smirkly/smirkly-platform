@@ -5,6 +5,14 @@ BEGIN
     IF current_database() <> 'auth_quarantine' THEN
         RAISE EXCEPTION 'expected disposable quarantine database';
     END IF;
+    -- Migration 0018 ties device trust to the binding being revoked.
+    IF to_regclass('public.action_proofs') IS NOT NULL THEN
+        UPDATE devices SET trust_verifier = NULL, trusted_until = NULL
+        WHERE trust_verifier IS NOT NULL;
+        DELETE FROM action_proofs;
+        DELETE FROM totp_enrollments;
+        DELETE FROM recovery_codes;
+    END IF;
 END $$;
 UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL;
 UPDATE devices SET binding_hash = NULL WHERE binding_hash IS NOT NULL;
