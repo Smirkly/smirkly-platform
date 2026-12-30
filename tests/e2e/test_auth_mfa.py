@@ -21,7 +21,15 @@ def totp(seed, counter):
 
 
 class MfaE2E(HttpsAuthCase):
-    def expect_recovery_alert(self, recipient, private):
+    def expect_factor_alerts(self, recipient, private):
+        expected = {
+            "Authenticator app registered",
+            "Recovery codes replaced",
+            "Device trusted for password sign-in",
+            "Device trust revoked",
+            "Authenticator app replaced using a recovery code",
+        }
+        seen = set()
         query = urllib.parse.urlencode({"query": f"to:{recipient}"})
         deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
@@ -31,14 +39,19 @@ class MfaE2E(HttpsAuthCase):
                 if message["Subject"] != "Smirkly security alert":
                     continue
                 message_id = urllib.parse.quote(message["ID"], safe="")
+                if message_id in seen:
+                    continue
                 mail = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
                 self.assertEqual(mail.status, 200)
                 self.assertFalse(any(value in mail.text() for value in private))
-                if "Authenticator app replaced using a recovery code" in mail.text():
-                    self.assertTrue("Settings > Devices" in mail.text())
-                    return
+                self.assertTrue("Settings > Devices" in mail.text())
+                self.assertTrue(" UTC." in mail.text())
+                expected.discard(mail.text().split(" at ", 1)[0])
+                seen.add(message_id)
+            if not expected:
+                return
             time.sleep(POLL_INTERVAL_SECONDS)
-        self.fail("Recovery notification did not arrive")
+        self.fail(f"Missing notifications for {sorted(expected)}")
 
     def test_device_trust_and_lost_authenticator(self):
         desk, returning, replacement = [self.client() for _ in range(3)]
@@ -100,7 +113,7 @@ class MfaE2E(HttpsAuthCase):
         self.call("POST", TOKEN, client=replacement,
                   body={**password, "totp": totp(pending["secret"], counter + 1)})
         self.assertTrue(replacement.refresh_cookie().secure)
-        self.expect_recovery_alert(credentials["email"], [
+        self.expect_factor_alerts(credentials["email"], [
             *codes, *reset["codes"], pending["secret"], enrollment["secret"], grant,
             trust["trust_token"], login["device_binding"], credentials["password"], cookie,
         ])
