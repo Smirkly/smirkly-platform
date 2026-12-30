@@ -120,3 +120,4 @@ create_seed postgres_password smirkly_auth
 create_seed smtp_password smirkly-local
 create_seed refresh_token_pepper
 create_seed verification_code_pepper
+create_seed totp_key
