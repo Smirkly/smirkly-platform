@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 -include .env
 
-.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-access-e2e test-auth-devices-e2e test-auth-mfa-e2e test-auth-passkeys-e2e up-foundation \
+.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-access-e2e test-auth-devices-e2e up-foundation \
 	up-observability up-secrets health-foundation down clean logs ps config \
 	validate
 
@@ -52,9 +52,11 @@ test-auth-e2e: up-auth-e2e
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
 
+.PHONY: test-auth-passkeys-e2e
 test-auth-passkeys-e2e:
 	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" ./tests/e2e/run-passkeys.sh
 
+.PHONY: test-auth-mfa-e2e
 test-auth-mfa-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_mfa
