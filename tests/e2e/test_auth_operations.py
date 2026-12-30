@@ -74,7 +74,7 @@ class OperationsE2E(ChatClients):
             try:
                 def read(name):
                     return compose("exec", "-T", "--user", "10001:10001", "openbao-agent-auth",
-                                   "cat", RENDERED + name)
+                                   "sh", "-ec", 'test -s "$1" && cat "$1"', "read", RENDERED + name)
                 auth = json.loads(read("secdist.json"))["auth"]
                 if (auth.get("rotation") == data["rotation"]
                         and auth["refresh_token_pepper"] == data["refresh_token_pepper"]
@@ -196,8 +196,11 @@ class OperationsE2E(ChatClients):
             metrics = request(monitor, "GET", "/service/monitor").text()
             for family in ("chat_auth_jwks_refreshes_total",
                            "chat_auth_revocation_upper_bound_seconds_count"):
-                self.assertTrue(any(line.startswith(family + " ") and float(line.split()[-1]) >= 1
-                                    for line in metrics.splitlines()), f"Missing {family}")
+                # userver emits explicit empty braces for unlabelled samples.
+                expected = {family, family + "{}"}
+                values = [float(parts[-1]) for line in metrics.splitlines()
+                          if (parts := line.split()) and parts[0] in expected]
+                self.assertTrue(len(values) == 1 and values[0] >= 1, f"Missing {family}")
         self.refresh(repeat)
         self.assertFalse("device_binding" in self.login(self.client(), owner, device))
         compose("restart", "--timeout", "3", "smirkly-chat")
