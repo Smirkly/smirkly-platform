@@ -13,3 +13,10 @@ scrape_configs:
           - smirkly-auth:8081
         labels:
           service: smirkly-auth
+  - job_name: smirkly-chat
+    metrics_path: /service/monitor
+    static_configs:
+      - targets:
+          - smirkly-chat:8082
+        labels:
+          service: smirkly-chat
