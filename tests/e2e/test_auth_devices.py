@@ -1,7 +1,7 @@
 import re
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime
 
 from .test_auth_chat import HttpsAuthCase
 from .test_auth_lifecycle import MAILPIT_BASE_URL, POLL_INTERVAL_SECONDS, WAIT_TIMEOUT_SECONDS, request
@@ -54,8 +54,14 @@ class DeviceE2E(HttpsAuthCase):
         self.assertEqual(current["name"], DESKTOP["name"])
         self.assertEqual({key: remote[key] for key in PHONE}, PHONE)
         self.assertTrue(remote["bound"])
+        # Compare server timestamps. The host clock can drift from the Docker VM.
+        events = self.call("GET", "/api/v0/users/me/security-events", client=desk,
+                           access=desktop["tokens"]["access_token"]).json()["events"]
+        added, = [e for e in events if e["type"] == "new_device" and e["device_id"] == remote["id"]]
+        self.assertTrue(remote["last_seen_at"].endswith("Z"))
         seen = datetime.fromisoformat(remote["last_seen_at"].replace("Z", "+00:00"))
-        self.assertLess(abs((datetime.now(timezone.utc) - seen).total_seconds()), 120)
+        created = datetime.fromisoformat(added["occurred_at"].replace("Z", "+00:00"))
+        self.assertLess(abs((created - seen).total_seconds()), 5)
         family = remote["sessions"][0]["family_id"]
         path = f"{DEVICES}/{remote['id']}"
         self.call("PATCH", path, client=desk, access=desktop["tokens"]["access_token"], body={"name": "Travel"}, status=204)
@@ -67,6 +73,7 @@ class DeviceE2E(HttpsAuthCase):
         self.assertEqual(len(devices), 2)
         known, = [d for d in devices if d["current"]]
         self.assertEqual((known["id"], known["name"]), (remote["id"], "Travel"))
+        self.assertGreater(datetime.fromisoformat(known["last_seen_at"].replace("Z", "+00:00")), seen)
         sessions = {s["id"]: s["family_id"] for s in known["sessions"]}
         self.assertEqual(len(sessions), 2)
         self.assertEqual(sessions[rotated["session_id"]], family)
