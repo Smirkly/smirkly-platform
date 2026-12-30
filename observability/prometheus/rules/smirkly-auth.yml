@@ -47,3 +47,28 @@ groups:
         annotations:
           summary: Email outbox processing is slow
           description: The p95 email processing duration has exceeded five seconds for ten minutes.
+
+      - alert: SmirklyAuthOutboxDelayed
+        expr: auth_email_outbox_oldest_ready_seconds{job="smirkly-auth"} > 60 or time() - auth_email_outbox_last_poll_unixtime{job="smirkly-auth"} > 90
+        for: 1m
+        labels:
+          severity: warning
+          service: smirkly-auth
+        annotations:
+          summary: Check Auth worker polling and the oldest ready email
+
+      - alert: SmirklyChatKeyRefreshFailed
+        expr: increase(chat_auth_jwks_refresh_errors_total{job="smirkly-chat"}[5m]) > 0
+        labels:
+          severity: warning
+          service: smirkly-chat
+        annotations:
+          summary: Chat could not refresh the Auth public keys
+
+      - alert: SmirklyChatAccessWindowExceeded
+        expr: increase(chat_auth_revocation_upper_bound_seconds_count[5m]) - ignoring(le) increase(chat_auth_revocation_upper_bound_seconds_bucket{le="30"}[5m]) > 0
+        labels:
+          severity: critical
+          service: smirkly-chat
+        annotations:
+          summary: Check elapsed time from the last successful grant to socket denial

@@ -316,6 +316,220 @@
       ],
       "title": "Email processing duration",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "id": 5,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "sum by (http_handler) (rate(http_handler_rps{job=\"smirkly-auth\",http_handler=~\"handler-auth-.*|handler-chat-access\",http_method=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{http_handler}}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "sum by (http_code) (rate(http_handler_reply_codes{job=\"smirkly-auth\",http_handler=~\"handler-auth-.*|handler-chat-access\",http_method=\"\",http_code=~\"[45]..\"}[$__rate_interval]))",
+          "legendFormat": "HTTP {{http_code}}",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Auth requests and errors",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "id": 6,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "http_handler_timings{job=\"smirkly-auth\",http_handler=~\"handler-auth-.*|handler-chat-access\",http_method=\"\",percentile=~\"p95|p99\"}",
+          "legendFormat": "{{http_handler}} {{percentile}} {{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Auth handler latency per instance",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 24
+      },
+      "id": 7,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "engine_task_processors_tasks_queued{job=\"smirkly-auth\",task_processor=\"password-hashing-task-processor\"}",
+          "legendFormat": "queued",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Password hashing queue",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 24
+      },
+      "id": 8,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "auth_email_outbox_oldest_ready_seconds{job=\"smirkly-auth\"}",
+          "legendFormat": "oldest ready",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "time() - auth_email_outbox_last_poll_unixtime{job=\"smirkly-auth\"} > 0",
+          "legendFormat": "since poll",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(auth_email_outbox_enqueue_to_acceptance_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p95 enqueue to SMTP",
+          "range": true,
+          "refId": "C"
+        }
+      ],
+      "title": "Time in the outbox",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "id": 9,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "rate(chat_auth_jwks_refreshes_total[$__rate_interval])",
+          "legendFormat": "attempts {{instance}}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "editorMode": "code",
+          "expr": "rate(chat_auth_jwks_refresh_errors_total[$__rate_interval])",
+          "legendFormat": "errors {{instance}}",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Chat JWKS fetches",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "id": 10,
+      "targets": [
+        {
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(chat_auth_revocation_upper_bound_seconds_bucket[$__rate_interval])))",
+          "legendFormat": "p99 upper bound",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Time from last grant to socket denial",
+      "type": "timeseries"
     }
   ],
   "refresh": "15s",
