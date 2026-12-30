@@ -16,7 +16,7 @@ from . import test_auth_chat, test_auth_lifecycle
 from .test_auth_chat import SESSIONS
 from .test_auth_devices import DESKTOP, PHONE
 from .test_auth_lifecycle import extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail
-from .test_chat_access import ChatClients, chat_instances, compose
+from .test_chat_access import ChatClients, chat_instances, compose, seed_conversation
 
 JWT_PATH = "/.well-known/jwks.json"
 RENDERED = "/run/secrets/smirkly-auth/"
@@ -101,7 +101,7 @@ class OperationsE2E(ChatClients):
         desk, phone, replay, recovery = [self.client() for _ in range(4)]
         owner = self.register(desk)
         old = self.login(desk, owner, DESKTOP)
-        self.open(warm, old)[0].close()
+        original, user_id = self.open(warm, old)
         initial = bao("read -format=json secret/data/smirkly-auth")["data"]["data"]
         public = (self.scratch / ".local/auth/secrets/auth_jwt_public.pem").read_text()
         first = {"kid": key_id(old), "public_key": public}
@@ -152,6 +152,15 @@ class OperationsE2E(ChatClients):
         self.call("POST", reset_path + "confirm", client=recovery, status=204,
                   body={"email": reset["email"], "token": token,
                         "new_password": f"Orange field {suffix}!"})
+        # A connection opened under the old signer must still receive and
+        # send after the switch. Both peers use the same Chat process.
+        peer = self.login(recovery, {**reset, "password": f"Orange field {suffix}!"}, PHONE)
+        sender, peer_id = self.open(warm, peer)
+        room = seed_conversation(user_id, peer_id)
+        self.deliver(room, sender, original)
+        self.deliver(room, original, sender)
+        original.close()
+        sender.close()
         self.refresh(phone)
         self.refresh(replay, 400)
         self.refresh(phone, 400)
