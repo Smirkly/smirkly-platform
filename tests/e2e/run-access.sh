@@ -9,6 +9,11 @@ scratch="$(mktemp -d "$PWD/.local/access.XXXXXXXX")"
 suffix="$(openssl rand -hex 8)"
 export COMPOSE_PROJECT_NAME="smirkly-access-$suffix"
 export COMPOSE_FILE="$scratch/compose.yaml:$PWD/tests/e2e/compose.access.yaml${ACCESS_COMPOSE_EXTRA:+:$ACCESS_COMPOSE_EXTRA}"
+if [[ "${1:-}" = operations ]]; then
+  export COMPOSE_FILE="$COMPOSE_FILE:$PWD/tests/e2e/compose.operations.yaml"
+  export OPERATIONS_SCRATCH="$scratch"
+  printf '%s' "$COMPOSE_PROJECT_NAME" > "$scratch/operations-project"
+fi
 export SMIRKLY_AUTH_CONTEXT="${SMIRKLY_AUTH_CONTEXT:-../smirkly-auth}"
 export SMIRKLY_CHAT_CONTEXT="${SMIRKLY_CHAT_CONTEXT:-../smirkly-chat}"
 [[ "$SMIRKLY_AUTH_CONTEXT" = /* ]] || SMIRKLY_AUTH_CONTEXT="$PWD/$SMIRKLY_AUTH_CONTEXT"
@@ -32,4 +37,8 @@ auth="$(docker compose port smirkly-auth 8080)"
 mailpit="$(docker compose port mailpit 8025)"
 chat="$(docker compose port --index 1 smirkly-chat 8080)"
 export AUTH_BASE_URL="http://$auth" MAILPIT_BASE_URL="http://$mailpit" CHAT_BASE_URL="http://$chat"
-"$python" -m unittest -v tests.e2e.test_auth_chat tests.e2e.test_auth_devices tests.e2e.test_chat_access
+if [[ "${1:-}" = operations ]]; then
+  "$python" -m unittest -v tests.e2e.test_auth_operations
+else
+  "$python" -m unittest -v tests.e2e.test_auth_chat tests.e2e.test_auth_devices tests.e2e.test_chat_access
+fi

@@ -1,0 +1,190 @@
+"""Destructive drills are confined to run-access.sh's fresh Compose project."""
+
+import base64
+from copy import copy
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import time
+import unittest
+import uuid
+
+from .test_auth_chat import SESSIONS
+from .test_auth_devices import DESKTOP, PHONE
+from .test_auth_lifecycle import extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail
+from .test_chat_access import ChatClients, chat_instances, compose
+
+JWT_PATH = "/.well-known/jwks.json"
+RENDERED = "/run/secrets/smirkly-auth/"
+ME = "/api/v0/users/me"
+
+
+def key_id(login):
+    encoded = login["tokens"]["access_token"].split(".")[0]
+    return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))["kid"]
+
+
+def bao(operation, payload=None):
+    command = 'export BAO_TOKEN="$BAO_DEV_ROOT_TOKEN_ID"; exec bao ' + operation
+    return json.loads(compose("exec", "-T", "openbao", "sh", "-ec", command,
+                              stdin=json.dumps(payload) if payload else None))
+
+
+def keypair():
+    private = subprocess.check_output(["openssl", "genrsa", "2048"], stderr=subprocess.DEVNULL)
+    public = subprocess.check_output(["openssl", "rsa", "-pubout"], input=private,
+                                     stderr=subprocess.DEVNULL)
+    return private.decode(), {"kid": "ops-next", "public_key": public.decode()}
+
+
+@unittest.skipUnless(os.environ.get("OPERATIONS_SCRATCH"), "requires make test-auth-ops-e2e")
+class OperationsE2E(ChatClients):
+    def setUp(self):
+        scratch = Path(os.environ["OPERATIONS_SCRATCH"]).resolve()
+        project = (scratch / "operations-project").read_text()
+        self.assertTrue(re.fullmatch(r"smirkly-access-[a-f0-9]{16}", project))
+        self.assertEqual(os.environ["COMPOSE_PROJECT_NAME"], project)
+        self.assertEqual(Path(os.environ["COMPOSE_FILE"].split(":")[0]), scratch / "compose.yaml")
+        self.assertEqual(scratch.parent, Path(__file__).resolve().parents[2] / ".local")
+        self.monitor = "http://" + compose("port", "smirkly-auth", "8081")
+        self.scratch = scratch
+        super().setUp()
+        wait_for_endpoint(self.monitor, "/health/ready")
+
+    def update(self, data):
+        before = bao("read -format=json secret/data/smirkly-auth")["data"]["metadata"]["version"]
+        result = bao("write -format=json secret/data/smirkly-auth -",
+                     {"data": data, "options": {"cas": before}})
+        self.assertEqual(result["data"]["version"], before + 1)
+        # Force an Agent fetch. Both templates must match this revision before restart.
+        compose("restart", "--timeout", "2", "openbao-agent-auth")
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            try:
+                def read(name):
+                    return compose("exec", "-T", "--user", "10001:10001", "openbao-agent-auth",
+                                   "cat", RENDERED + name)
+                auth = json.loads(read("secdist.json"))["auth"]
+                if (auth.get("rotation") == data["rotation"]
+                        and auth["refresh_token_pepper"] == data["refresh_token_pepper"]
+                        and auth["verification_code_pepper"] == data["verification_code_pepper"]
+                        and read("jwt_private_key.pem") == data["jwt_private_key"].strip()):
+                    return
+            except (subprocess.CalledProcessError, ValueError):
+                pass
+            time.sleep(0.25)
+        self.fail("Agent did not render the complete KV revision")
+
+    def restart(self):
+        compose("restart", "--timeout", "2", "smirkly-auth")
+        wait_for_endpoint(self.monitor, "/health/ready")
+        wait_for_auth()
+
+    def check_keys(self, client, *kids):
+        keys = self.call("GET", JWT_PATH, client=client).json()["keys"]
+        self.assertCountEqual([key["kid"] for key in keys], kids)
+        self.assertTrue(all(set(key) == {"kid", "alg", "use", "kty", "n", "e"} for key in keys))
+
+    def test_planned_overlap_and_emergency_removal(self):
+        warm, cold = chat_instances()
+        desk, phone, replay, recovery = [self.client() for _ in range(4)]
+        owner = self.register(desk)
+        old = self.login(desk, owner, DESKTOP)
+        self.open(warm, old)[0].close()
+        initial = bao("read -format=json secret/data/smirkly-auth")["data"]["data"]
+        public = (self.scratch / ".local/auth/secrets/auth_jwt_public.pem").read_text()
+        first = {"kid": key_id(old), "public_key": public}
+        private, second = keypair()
+        publish = {**initial, "rotation": {"jwt": {**first, "verify": [second]}}}
+        self.update(publish)
+        self.check_keys(desk, first["kid"])
+        self.restart()
+        self.check_keys(desk, first["kid"], second["kid"])
+        for url in (warm, cold):
+            self.open(url, old)[0].close()
+        self.login(phone, owner, PHONE)
+        replay.jar.set_cookie(copy(phone.refresh_cookie()))
+
+        # Keep a real Mailpit code and reset token outstanding during the switch.
+        suffix = uuid.uuid4().hex[:12]
+        pending = f"pending-{suffix}@example.com"
+        self.call("POST", "/api/v0/auth/sign-up", client=recovery, status=201,
+                  body={"username": f"pending_{suffix}", "email": pending,
+                        "password": f"Lantern sugar {suffix}!"})
+        code = extract(r"Your verification code:\s*([0-9]{6})",
+                       wait_for_mail(recipient=pending, subject="Smirkly verification code"), "code")
+        reset = self.register(recovery)
+        reset_path = "/api/v0/auth/password/reset/"
+        self.call("POST", reset_path + "request", client=recovery, status=204,
+                  body={"email": reset["email"]})
+        token = extract(r"Your password reset token:\s*([^\s]+)",
+                        wait_for_mail(recipient=reset["email"], subject="Smirkly password reset"), "reset")
+        active = {
+            **initial, "jwt_private_key": private,
+            "refresh_token_pepper": secrets.token_urlsafe(),
+            "verification_code_pepper": secrets.token_urlsafe(),
+            "rotation": {
+                "jwt": {**second, "verify": [first]},
+                "previous_refresh_token_pepper": initial["refresh_token_pepper"],
+                "reset_token_pepper": secrets.token_urlsafe(),
+                "previous_reset_token_pepper": initial["refresh_token_pepper"],
+                "previous_verification_code_pepper": initial["verification_code_pepper"],
+                "binding_pepper": secrets.token_urlsafe(),
+                "previous_binding_pepper": initial["refresh_token_pepper"],
+            },
+        }
+        self.update(active)
+        self.restart()
+        self.check_keys(desk, first["kid"], second["kid"])
+        self.call("POST", "/api/v0/auth/email/verify", client=recovery, status=204,
+                  body={"email": pending, "code": code})
+        self.call("POST", reset_path + "confirm", client=recovery, status=204,
+                  body={"email": reset["email"], "token": token,
+                        "new_password": f"Orange field {suffix}!"})
+        self.refresh(phone)
+        self.refresh(replay, 400)
+        self.refresh(phone, 400)
+        repeat = self.client()
+        device = {**DESKTOP, "binding": old["device_binding"]}
+        current = self.login(repeat, owner, device)
+        self.assertFalse("device_binding" in current)
+        self.assertEqual(key_id(current), second["kid"])
+        self.call("GET", ME, client=desk, access=old["tokens"]["access_token"])
+        for url in (warm, cold):
+            self.open(url, current)[0].close()
+            self.open(url, old)[0].close()
+
+        # Remove every prior verifier now, simulating emergency retirement.
+        retired = {**active, "rotation": {
+            "jwt": {**second, "verify": []},
+            "binding_pepper": active["rotation"]["binding_pepper"],
+            "reset_token_pepper": active["rotation"]["reset_token_pepper"],
+        }}
+        self.update(retired)
+        sockets = [self.open(url, old)[0] for url in (warm, cold)]
+        started = time.monotonic()
+        self.restart()
+        self.check_keys(desk, second["kid"])
+        self.call("GET", ME, client=desk, access=old["tokens"]["access_token"], status=401)
+        self.refresh(desk, 400)
+        for url, sock in zip((warm, cold), sockets):
+            self.denied(url, old)
+            self.disconnected(sock, started, 4401)
+            self.open(url, current)[0].close()
+        self.refresh(repeat)
+        self.assertFalse("device_binding" in self.login(self.client(), owner, device))
+        compose("restart", "--timeout", "3", "smirkly-chat")
+        for url in chat_instances():
+            self.denied(url, old)
+
+        metrics = request(self.monitor, "GET", "/service/monitor").text()
+        logs = compose("logs", "--no-color", "smirkly-auth", "smirkly-chat", "openbao-agent-auth")
+        sensitive = [owner["email"], owner["password"], old["device_binding"], token,
+                     old["tokens"]["access_token"], phone.refresh_cookie().value,
+                     active["refresh_token_pepper"], active["verification_code_pepper"],
+                     "BEGIN PRIVATE KEY", "BEGIN RSA PRIVATE KEY"]
+        if any(value in logs or value in metrics for value in sensitive):
+            self.fail("Telemetry included sensitive data")

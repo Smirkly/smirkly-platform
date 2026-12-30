@@ -1,0 +1,4 @@
+# Monitor access only on an ephemeral loopback port of the isolated rehearsal.
+services:
+  smirkly-auth:
+    ports: !override ["127.0.0.1::8080", "127.0.0.1::8081"]
