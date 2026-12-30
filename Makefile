@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 -include .env
 
-.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-access-e2e test-auth-devices-e2e test-auth-mfa-e2e up-foundation \
+.PHONY: help init up up-auth-e2e test-auth-e2e test-auth-secrets test-auth-chat-e2e test-auth-access-e2e test-auth-devices-e2e test-auth-mfa-e2e test-auth-passkeys-e2e up-foundation \
 	up-observability up-secrets health-foundation down clean logs ps config \
 	validate
 
@@ -24,6 +24,7 @@ help:
 	  'make up-auth-e2e       Start auth, OpenBao, PostgreSQL, migrations, and Mailpit' \
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
+	  'make test-auth-passkeys-e2e Test WebAuthn in Chromium with isolated TLS and Auth' \
 	  'make test-auth-mfa-e2e Check TOTP, device trust and recovery over HTTPS' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
 	  'make test-auth-access-e2e Check two Chat instances in a disposable project' \
@@ -50,6 +51,9 @@ test-auth-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
+
+test-auth-passkeys-e2e:
+	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" ./tests/e2e/run-passkeys.sh
 
 test-auth-mfa-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
