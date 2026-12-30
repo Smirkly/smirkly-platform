@@ -24,6 +24,7 @@ help:
 	  'make up-auth-e2e       Start auth, OpenBao, PostgreSQL, migrations, and Mailpit' \
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
+	  'make test-auth-mfa-e2e Check TOTP, device trust and recovery over HTTPS' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
 	  'make test-auth-ops-e2e   Exercise key rotation and recovery in a disposable project' \
 	  'make test-auth-access-e2e Check two Chat instances in a disposable project' \
@@ -50,6 +51,11 @@ test-auth-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
+
+.PHONY: test-auth-mfa-e2e
+test-auth-mfa-e2e: up-auth-e2e
+	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
+	$(PYTHON) -m unittest -v tests.e2e.test_auth_mfa
 
 test-auth-devices-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \

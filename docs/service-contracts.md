@@ -75,6 +75,7 @@ The seed filenames below are relative to `.local/openbao/seeds`.
 | Field in `secdist.json` | Source |
 |---|---|
 | `auth.refresh_token_pepper` | `refresh_token_pepper` |
+| `auth.totp_key` | `totp_key` (32 independent random bytes, hexadecimal, preserve across restarts and restores) |
 | `auth.verification_code_pepper` | `verification_code_pepper` |
 | `auth.smtp_password` | `smtp_password` |
 | `auth.rotation` | Optional [rotation object](auth-operations.md) from the current KV revision |
