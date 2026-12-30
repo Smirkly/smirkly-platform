@@ -1,6 +1,7 @@
 {{- with secret "secret/data/smirkly-auth" -}}
 {
   "auth": {
+    {{ with index .Data.data "rotation" }}"rotation": {{ . | toJSON }},{{ end }}
     "refresh_token_pepper": {{ .Data.data.refresh_token_pepper | toJSON }},
     "verification_code_pepper": {{ .Data.data.verification_code_pepper | toJSON }},
     "smtp_password": {{ .Data.data.smtp_password | toJSON }}
