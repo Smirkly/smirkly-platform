@@ -13,7 +13,7 @@ import unittest
 import uuid
 
 from . import test_auth_chat, test_auth_lifecycle
-from .test_auth_chat import SESSIONS
+from .test_auth_chat import SESSIONS, TOKEN
 from .test_auth_devices import DESKTOP, PHONE
 from .test_auth_lifecycle import extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail
 from .test_chat_access import ChatClients, chat_instances, compose, seed_conversation
@@ -226,8 +226,31 @@ class OperationsE2E(ChatClients):
         db = ("exec", "-T", "smirkly-postgres")
         user = ("-U", "smirkly_auth")
         target = (*user, "-d", "smirkly_auth")
+        psql = ("psql", "-XAtq", "-v", "ON_ERROR_STOP=1")
+        changed = self.client()
+        credentials = self.register(changed)
+        before = self.login(changed, credentials, DESKTOP)
+        changed_id = uuid.UUID(before["user"]["id"])
+        # A synthetic public-key record lets the drill exercise a removal
+        # without requiring a browser in the operations suite.
+        compose(*db, *psql, *target, stdin=f"""
+            INSERT INTO passkeys(user_id, credential_id, name, public_key,
+                                 backup_eligible, backed_up, sign_count)
+            VALUES ('{changed_id}', 'fixture', 'Test', 'test', false, false, 0);
+        """)
         dump = "/tmp/recovery-test.dump"
         compose(*db, "pg_dump", *target, "--format=custom", "--file", dump)
+        access = before["tokens"]["access_token"]
+
+        def confirm(action, **fields):
+            return self.call("POST", ME + "/action-proofs", client=changed, access=access, body={
+                "action": action, "password": credentials["password"], **fields,
+            }).json()["proof"]
+
+        self.call("POST", ME + "/passkeys/remove", client=changed, access=access, status=204,
+                  body={"id": "fixture", "proof": confirm("passkey_remove", target="fixture")})
+        self.call("POST", ME + "/account", client=changed, access=access, status=204,
+                  body={"action": "account_deactivate", "proof": confirm("account_deactivate")})
         self.call("DELETE", f"{SESSIONS}/{login['session_id']}", status=204,
                   client=client, access=login["tokens"]["access_token"])
         self.refresh(saved, 400)
@@ -237,13 +260,20 @@ class OperationsE2E(ChatClients):
         restored = (*user, "-d", "auth_quarantine")
         compose(*db, "createdb", *user, "auth_quarantine")
         compose(*db, "pg_restore", *restored, "--single-transaction", "--exit-on-error", dump)
-        psql = ("psql", "-XAtq", "-v", "ON_ERROR_STOP=1")
         self.assertEqual(compose(*db, *psql, *restored, stdin=(
             f"SELECT count(*) FROM sessions WHERE id='{uuid.UUID(login['session_id'])}' "
             "AND revoked_at IS NULL;"
         )), "1")
         guard = Path(__file__).with_name("quarantine.sql").read_text()
+        self.assertEqual(compose(*db, *psql, *restored, stdin=f"""
+            SELECT count(*) FROM users JOIN passkeys ON users.id = passkeys.user_id
+            WHERE users.id = '{changed_id}' AND account_state = 'active';
+        """), "1")
         compose(*db, *psql, *restored, stdin=guard)
+        self.assertEqual(compose(*db, *psql, *restored, stdin="""
+            SELECT count(*) FROM users WHERE account_state <> 'quarantined';
+            SELECT count(*) FROM passkeys;
+        """), "0\n0")
         compose(*db, *psql, *user, "-d", "postgres", stdin="""
             ALTER DATABASE smirkly_auth RENAME TO before_recovery;
             ALTER DATABASE auth_quarantine RENAME TO smirkly_auth;
@@ -254,7 +284,27 @@ class OperationsE2E(ChatClients):
         self.call("GET", ME, client=saved, access=login["tokens"]["access_token"], status=401)
         for url in chat_instances():
             self.denied(url, login)
+        for creds in (owner, credentials):
+            self.call("POST", TOKEN, client=self.client(), status=400,
+                      body={"type": "password", **creds})
+        for action in ("reactivate", "cancel_deletion"):
+            self.call("POST", "/api/v0/auth/account/restore", client=self.client(), status=400,
+                      body={"action": action, "username": before["user"]["username"],
+                            "password": credentials["password"]})
+        # The fixture knows only this owner had no credential or account
+        # changes since the dump. Release just that account, offline.
+        compose("stop", "--timeout", "3", "smirkly-auth")
+        unchanged_id = uuid.UUID(login["user"]["id"])
+        self.assertEqual(compose(*db, *psql, *target, stdin=f"""
+            UPDATE users SET account_state = 'active'
+            WHERE id = '{unchanged_id}' AND account_state = 'quarantined'
+              AND suspension_id IS NULL AND cancel_before IS NULL RETURNING 1;
+        """), "1")
+        compose("start", "smirkly-auth")
+        self.refresh_endpoints()
         self.login(self.client(), owner, DESKTOP)
+        self.call("POST", TOKEN, client=self.client(), status=400,
+                  body={"type": "password", **credentials})
 
     def test_dependency_outages(self):
         client = self.client()
