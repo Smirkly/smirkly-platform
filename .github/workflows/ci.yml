@@ -23,7 +23,8 @@ jobs:
           bash -n scripts/check-foundation.sh
           sh -n openbao/bootstrap/bootstrap.sh
           bash -n tests/e2e/run-access.sh
-          shellcheck tests/e2e/run-access.sh scripts/init-local.sh scripts/check-foundation.sh openbao/bootstrap/bootstrap.sh
+          bash -n tests/e2e/run-passkeys.sh
+          shellcheck tests/e2e/run-access.sh tests/e2e/run-passkeys.sh scripts/init-local.sh scripts/check-foundation.sh openbao/bootstrap/bootstrap.sh
 
       - name: Test fresh and existing local installations
         run: python3 -m unittest discover -s tests/unit
@@ -32,6 +33,7 @@ jobs:
         run: |
           docker compose --env-file .env.example --profile observability config --quiet
           docker compose -f compose.yaml -f tests/e2e/compose.access.yaml config --quiet
+          PASSKEY_TEST_DIR="$PWD/tests" docker compose -f compose.yaml -f tests/e2e/compose.passkeys.yaml config --quiet
 
       - name: Validate Grafana dashboards
         run: jq empty observability/grafana/dashboards/*.json
