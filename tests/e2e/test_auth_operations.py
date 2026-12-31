@@ -13,7 +13,7 @@ import unittest
 import uuid
 
 from . import test_auth_chat, test_auth_lifecycle
-from .test_auth_chat import SESSIONS
+from .test_auth_chat import SESSIONS, TOKEN
 from .test_auth_devices import DESKTOP, PHONE
 from .test_auth_lifecycle import extract, request, wait_for_auth, wait_for_endpoint, wait_for_mail
 from .test_chat_access import ChatClients, chat_instances, compose, seed_conversation
@@ -21,6 +21,13 @@ from .test_chat_access import ChatClients, chat_instances, compose, seed_convers
 JWT_PATH = "/.well-known/jwks.json"
 RENDERED = "/run/secrets/smirkly-auth/"
 ME = "/api/v0/users/me"
+
+
+def response_trace(response):
+    headers = {name.lower(): value for name, value in response.headers.items()}
+    if "traceparent" in headers:
+        return headers["traceparent"].split("-")[1]
+    return headers.get("x-yatraceid") or headers.get("x-trace-id")
 
 
 def key_id(login):
@@ -76,11 +83,13 @@ class OperationsE2E(ChatClients):
                     return compose("exec", "-T", "--user", "10001:10001", "openbao-agent-auth",
                                    "sh", "-ec", 'test -s "$1" && cat "$1"', "read", RENDERED + name)
                 auth = json.loads(read("secdist.json"))["auth"]
-                if (auth.get("rotation") == data["rotation"]
+                if (auth.get("openbao_revision") == result["data"]["version"]
+                        and auth.get("rotation") == data["rotation"]
                         and auth["totp_key"] == data["totp_key"]
                         and auth["refresh_token_pepper"] == data["refresh_token_pepper"]
                         and auth["verification_code_pepper"] == data["verification_code_pepper"]
                         and read("jwt_private_key.pem") == data["jwt_private_key"].strip()):
+                    self.rendered_revision = auth["openbao_revision"]
                     return
             except (subprocess.CalledProcessError, ValueError):
                 pass
@@ -90,6 +99,17 @@ class OperationsE2E(ChatClients):
     def restart(self):
         compose("restart", "--timeout", "2", "smirkly-auth")
         self.refresh_endpoints()
+        self.wait_for_log("smirkly-auth", lambda logs:
+                          f"loaded OpenBao revision {self.rendered_revision}" in logs)
+
+    def wait_for_log(self, service, predicate):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            logs = compose("logs", "--no-color", service)
+            if predicate(logs):
+                return logs
+            time.sleep(.25)
+        self.fail(f"Missing correlated event from {service}")
 
     def check_keys(self, client, *kids):
         keys = self.call("GET", JWT_PATH, client=client).json()["keys"]
@@ -145,8 +165,19 @@ class OperationsE2E(ChatClients):
                 "previous_binding_pepper": initial["refresh_token_pepper"],
             },
         }
+        def pending(status):
+            for path, body in (("qr", {"action": "create", "device": DESKTOP}),
+                               ("passkeys/options", {"purpose": "sign_in"})):
+                self.call("POST", "/api/v0/auth/" + path, client=recovery, body=body, status=status)
+
         self.update(active)
+        # Fill all but one slot on the old writer. After rotation the new
+        # writer can issue exactly one more for the same client address.
+        for _ in range(63):
+            pending(200)
         self.restart()
+        pending(200)
+        pending(429)
         self.check_keys(desk, first["kid"], second["kid"])
         self.call("POST", "/api/v0/auth/email/verify", client=recovery, status=204,
                   body={"email": pending, "code": code})
@@ -226,8 +257,31 @@ class OperationsE2E(ChatClients):
         db = ("exec", "-T", "smirkly-postgres")
         user = ("-U", "smirkly_auth")
         target = (*user, "-d", "smirkly_auth")
+        psql = ("psql", "-XAtq", "-v", "ON_ERROR_STOP=1")
+        changed = self.client()
+        credentials = self.register(changed)
+        before = self.login(changed, credentials, DESKTOP)
+        changed_id = uuid.UUID(before["user"]["id"])
+        # A synthetic public-key record lets the drill exercise a removal
+        # without requiring a browser in the operations suite.
+        compose(*db, *psql, *target, stdin=f"""
+            INSERT INTO passkeys(user_id, credential_id, name, public_key,
+                                 backup_eligible, backed_up, sign_count)
+            VALUES ('{changed_id}', 'fixture', 'Test', 'test', false, false, 0);
+        """)
         dump = "/tmp/recovery-test.dump"
         compose(*db, "pg_dump", *target, "--format=custom", "--file", dump)
+        access = before["tokens"]["access_token"]
+
+        def confirm(action, **fields):
+            return self.call("POST", ME + "/action-proofs", client=changed, access=access, body={
+                "action": action, "password": credentials["password"], **fields,
+            }).json()["proof"]
+
+        self.call("POST", ME + "/passkeys/remove", client=changed, access=access, status=204,
+                  body={"id": "fixture", "proof": confirm("passkey_remove", target="fixture")})
+        self.call("POST", ME + "/account", client=changed, access=access, status=204,
+                  body={"action": "account_deactivate", "proof": confirm("account_deactivate")})
         self.call("DELETE", f"{SESSIONS}/{login['session_id']}", status=204,
                   client=client, access=login["tokens"]["access_token"])
         self.refresh(saved, 400)
@@ -237,13 +291,20 @@ class OperationsE2E(ChatClients):
         restored = (*user, "-d", "auth_quarantine")
         compose(*db, "createdb", *user, "auth_quarantine")
         compose(*db, "pg_restore", *restored, "--single-transaction", "--exit-on-error", dump)
-        psql = ("psql", "-XAtq", "-v", "ON_ERROR_STOP=1")
         self.assertEqual(compose(*db, *psql, *restored, stdin=(
             f"SELECT count(*) FROM sessions WHERE id='{uuid.UUID(login['session_id'])}' "
             "AND revoked_at IS NULL;"
         )), "1")
         guard = Path(__file__).with_name("quarantine.sql").read_text()
+        self.assertEqual(compose(*db, *psql, *restored, stdin=f"""
+            SELECT count(*) FROM users JOIN passkeys ON users.id = passkeys.user_id
+            WHERE users.id = '{changed_id}' AND account_state = 'active';
+        """), "1")
         compose(*db, *psql, *restored, stdin=guard)
+        self.assertEqual(compose(*db, *psql, *restored, stdin="""
+            SELECT count(*) FROM users WHERE account_state <> 'quarantined';
+            SELECT count(*) FROM passkeys;
+        """), "0\n0")
         compose(*db, *psql, *user, "-d", "postgres", stdin="""
             ALTER DATABASE smirkly_auth RENAME TO before_recovery;
             ALTER DATABASE auth_quarantine RENAME TO smirkly_auth;
@@ -254,7 +315,27 @@ class OperationsE2E(ChatClients):
         self.call("GET", ME, client=saved, access=login["tokens"]["access_token"], status=401)
         for url in chat_instances():
             self.denied(url, login)
+        for creds in (owner, credentials):
+            self.call("POST", TOKEN, client=self.client(), status=400,
+                      body={"type": "password", **creds})
+        for action in ("reactivate", "cancel_deletion"):
+            self.call("POST", "/api/v0/auth/account/restore", client=self.client(), status=400,
+                      body={"action": action, "username": before["user"]["username"],
+                            "password": credentials["password"]})
+        # The fixture knows only this owner had no credential or account
+        # changes since the dump. Release just that account, offline.
+        compose("stop", "--timeout", "3", "smirkly-auth")
+        unchanged_id = uuid.UUID(login["user"]["id"])
+        self.assertEqual(compose(*db, *psql, *target, stdin=f"""
+            UPDATE users SET account_state = 'active'
+            WHERE id = '{unchanged_id}' AND account_state = 'quarantined'
+              AND suspension_id IS NULL AND cancel_before IS NULL RETURNING 1;
+        """), "1")
+        compose("start", "smirkly-auth")
+        self.refresh_endpoints()
         self.login(self.client(), owner, DESKTOP)
+        self.call("POST", TOKEN, client=self.client(), status=400,
+                  body={"type": "password", **credentials})
 
     def test_dependency_outages(self):
         client = self.client()
@@ -290,7 +371,7 @@ class OperationsE2E(ChatClients):
         retries = metric(counter, 'result="retry_scheduled"')
         compose("stop", "--timeout", "3", "mailpit")
         try:
-            self.call("POST", "/api/v0/auth/sign-up", client=client, status=201,
+            signup = self.call("POST", "/api/v0/auth/sign-up", client=client, status=201,
                       body={"email": recipient, "username": f"smtp_{suffix}",
                             "password": f"Lantern sugar {suffix}!"})
             deadline = time.monotonic() + 40
@@ -306,14 +387,41 @@ class OperationsE2E(ChatClients):
                   body={"email": recipient, "code": code})
         self.assertGreater(metric("auth_email_outbox_enqueue_to_acceptance_seconds_count"), 0)
         self.assertGreater(metric("auth_email_outbox_last_poll_unixtime"), 0)
+        trace = response_trace(signup)
+        self.assertTrue(trace, "Missing signup trace")
+        logs = self.wait_for_log("smirkly-auth", lambda text: any(
+            trace in line and "mail staged job_id=" in line for line in text.splitlines()))
+        line = next(line for line in logs.splitlines() if trace in line and "mail staged job_id=" in line)
+        job = re.search(r"mail staged job_id=([0-9a-f-]{36})", line)
+        self.assertTrue(job, "Missing outbox job identifier")
+        job_id = job.group(1)
+        logs = self.wait_for_log("smirkly-auth", lambda text: all(
+            f"mail {event} job_id={job_id}" in text for event in ("retry", "accepted")))
+        self.assertFalse(recipient in logs or f"Lantern sugar {suffix}!" in logs)
+
+    def test_chat_handshake_correlates_with_private_auth_check(self):
+        from websockets.sync.client import connect
+
+        client = self.client()
+        login = self.login(client, self.register(client), DESKTOP)
+        trace = secrets.token_hex(16)
+        token = login["tokens"]["access_token"]
+        headers = {"Authorization": "Bearer " + token,
+                   "traceparent": f"00-{trace}-{secrets.token_hex(8)}-01",
+                   "X-YaTraceId": trace}
+        with connect(chat_instances()[0], additional_headers=headers, open_timeout=5,
+                     close_timeout=2, compression=None) as socket:
+            self.assertEqual(json.loads(socket.recv(timeout=5))["type"], "system.connected")
+        for service, route in (("smirkly-chat", "/chat/v0/ws"),
+                               ("smirkly-auth", "/internal/v1/chat/access")):
+            logs = self.wait_for_log(service, lambda text: any(
+                trace in line and route in line for line in text.splitlines()))
+            self.assertFalse(token in logs, "Access token in trace logs")
 
     def test_telemetry_uses_routes_and_trace_ids(self):
         marker = secrets.token_hex(18)
         response = self.call("GET", JWT_PATH + "?code=" + marker, client=self.client())
-        trace_headers = {name.lower(): value for name, value in response.headers.items()}
-        trace = trace_headers.get("x-yatraceid") or trace_headers.get("x-trace-id")
-        if not trace and "traceparent" in trace_headers:
-            trace = trace_headers["traceparent"].split("-")[1]
+        trace = response_trace(response)
         self.assertTrue(trace, "Missing response trace context")
         metrics = request(self.monitor, "GET", "/service/monitor").text()
         logs = compose("logs", "--no-color", "smirkly-auth")

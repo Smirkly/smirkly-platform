@@ -4,15 +4,11 @@ from copy import copy
 import os
 import time
 import unittest
-import urllib.parse
 import uuid
 
 from .test_auth_chat import TOKEN
 from .test_auth_devices import DESKTOP, PHONE
-from .test_auth_lifecycle import (
-    MAILPIT_BASE_URL, POLL_INTERVAL_SECONDS, WAIT_TIMEOUT_SECONDS,
-    extract, request, wait_for_mail,
-)
+from .test_auth_lifecycle import extract, wait_for_alerts, wait_for_mail
 from .test_chat_access import ChatClients, chat_instances, compose, seed_conversation
 
 ME = "/api/v0/users/me"
@@ -42,27 +38,8 @@ class AccountE2E(ChatClients):
                          body={**fields, "proof": confirmation.json()["proof"]})
 
     def expect_alert(self, recipient, description, *private):
-        deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-        query = urllib.parse.urlencode({"query": f"to:{recipient}"})
-        seen = set()
-        while time.monotonic() < deadline:
-            response = request(MAILPIT_BASE_URL, "GET", f"/api/v1/search?{query}")
-            self.assertEqual(response.status, 200)
-            for message in response.json()["messages"]:
-                if message["Subject"] != "Smirkly security alert" or message["ID"] in seen:
-                    continue
-                self.assertTrue([item["Address"] for item in message["To"]] == [recipient])
-                message_id = urllib.parse.quote(message["ID"], safe="")
-                mail = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
-                self.assertEqual(mail.status, 200)
-                self.assertFalse(any(value in mail.text() for value in
-                                     (self.access, self.credentials["password"], *private)))
-                seen.add(message["ID"])
-                if mail.text().startswith(description + " at "):
-                    self.assertTrue(" UTC." in mail.text() and "Settings > Devices" in mail.text())
-                    return
-            time.sleep(POLL_INTERVAL_SECONDS)
-        self.fail(f"Missing alert for {description}")
+        wait_for_alerts(recipient, [description],
+                        private=(self.access, self.credentials["password"], *private))
 
     def begin_email(self):
         recipient = f"contact-{uuid.uuid4().hex}@example.com"

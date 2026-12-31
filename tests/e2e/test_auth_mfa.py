@@ -2,12 +2,10 @@
 
 import base64
 import hmac
-import time
-import urllib.parse
 
 from .test_auth_chat import HttpsAuthCase, TOKEN
 from .test_auth_devices import DESKTOP, DEVICES
-from .test_auth_lifecycle import MAILPIT_BASE_URL, POLL_INTERVAL_SECONDS, WAIT_TIMEOUT_SECONDS, request
+from .test_auth_lifecycle import wait_for_alerts
 
 ME = "/api/v0/users/me"
 RECOVER = "/api/v0/auth/totp/recover"
@@ -29,29 +27,7 @@ class MfaE2E(HttpsAuthCase):
             "Device trust revoked",
             "Authenticator app replaced using a recovery code",
         }
-        seen = set()
-        query = urllib.parse.urlencode({"query": f"to:{recipient}"})
-        deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
-            response = request(MAILPIT_BASE_URL, "GET", f"/api/v1/search?{query}")
-            self.assertEqual(response.status, 200)
-            for message in response.json()["messages"]:
-                if message["Subject"] != "Smirkly security alert":
-                    continue
-                message_id = urllib.parse.quote(message["ID"], safe="")
-                if message_id in seen:
-                    continue
-                mail = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
-                self.assertEqual(mail.status, 200)
-                self.assertFalse(any(value in mail.text() for value in private))
-                self.assertTrue("Settings > Devices" in mail.text())
-                self.assertTrue(" UTC." in mail.text())
-                expected.discard(mail.text().split(" at ", 1)[0])
-                seen.add(message_id)
-            if not expected:
-                return
-            time.sleep(POLL_INTERVAL_SECONDS)
-        self.fail(f"Missing notifications for {sorted(expected)}")
+        wait_for_alerts(recipient, expected, private=private)
 
     def test_device_trust_and_lost_authenticator(self):
         desk, returning, replacement = [self.client() for _ in range(3)]

@@ -86,16 +86,16 @@ window.passkeys = (() => {
       check((await list())[0].last_used_at > 0, "last use");
     },
     async confirm() {
-      const request = await assertion("confirm", {action: "recovery_codes"});
+      const request = await assertion("confirm", {action: "totp_enroll"});
       await send(finish, {...request, purpose: "sign_in"}, 403);
       const confirmed = await send(finish, request, 200, true);
       check(confirmed.expires_in === 300 && !confirmed.tokens, "confirmation");
       await send(finish, request, 403, true);
       const body = {proof: confirmed.proof};
       await send(keys + "/remove", {id, ...body}, 403, true);
-      const path = "/api/v0/users/me/recovery-codes";
+      const path = "/api/v0/users/me/totp/enroll";
       const issued = await send(path, body, 200, true);
-      check(issued.codes.length === 8, "codes");
+      check(issued.enrollment && issued.secret && !issued.codes, "begin enrollment");
       await send(path, body, 403, true);
       const refreshed = await send(token, {type: "refresh_token"});
       check(refreshed.authenticated_at === login.authenticated_at &&

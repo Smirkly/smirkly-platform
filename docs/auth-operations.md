@@ -22,12 +22,12 @@ volumes on exit. Never point it at a shared database or persistent KV.
 
 | Probe | Required observation |
 | --- | --- |
-| Backup | An isolated restored database contains an active session revoked after the dump. With Auth offline, quarantine sessions, device bindings, verification and reset challenges, and pending deliveries. Reopen only after quarantine. Saved refresh and access credentials fail in both services. A new login works. |
+| Backup | An isolated restored database contains an active session revoked after the dump. With Auth offline, quarantine all restored accounts. Saved refresh and access credentials fail in both services. A user suspended after the dump cannot sign in or self-restore. Only a separately reconciled test user can sign in again. |
 | Dependencies | PostgreSQL pause degrades readiness while liveness stays up. After resume, refresh succeeds. Running Auth continues serving with its loaded revision while OpenBao is paused. |
 | SMTP | Stop Mailpit, observe retry scheduling, resume delivery and verify the actual mailed code. Check poll time and enqueue-to-acceptance observations. |
 | Planned rotation | Warm one Chat instance. Publish a second public key, confirm both IDs and probe both clients. Switch signing and peppers, use outstanding mail, rotate and replay a cookie, then exchange messages with an already connected client. |
 | Emergency removal | Withdraw earlier keys, restart Auth and reject saved credentials. Both replicas must deny handshakes and close old sockets within 30 seconds. A current client keeps working. Restart Chat and retry with cold caches. |
-| Telemetry | Find the JWKS response trace in structured logs. Check p95, p99, request and error metrics. Test canaries, URL query values, cookies, passwords, private PEMs and token values must stay out of captures. |
+| Telemetry | Check the WebSocket handshake trace on Chat and Auth, sign-up mail retries by job UUID, KV revision after restart and the JWKS response trace. Check p95, p99, request and error metrics. Test canaries, URL query values, cookies, passwords, private PEMs and token values must stay out of captures. |
 
 A test failure prints the check or status. Do not attach raw logs, KV reads,
 database dumps, messages, headers or full URLs to reports. Report the three
@@ -37,12 +37,18 @@ credentials early. A planned retirement must wait the full windows in the
 [Auth runbook](https://github.com/Smirkly/smirkly-auth/blob/main/docs/rotation.md).
 On schema 0018 and later the drill also clears device trust, action proofs,
 pending TOTP enrollments and recovery codes. Enrolled factors and failure
-counters remain in place. The test restore contains unchanged passwords.
-The drill discards pending passkey challenges from 0019, QR requests
-from 0020 and pending email changes from 0021. Before any real
+counters remain in place. The disposable drill requires at least schema
+0021. It discards passkeys, pending passkey challenges, QR requests
+and pending email changes. It adds a drill-only `quarantined` state to
+the isolated copy, preserving unique identities, suspension IDs and
+deadlines. Passwords and TOTP remain inaccessible even via signed-out
+return. The offline dump retains original state. Only the test fixture
+known to have unchanged account and credential data is released.
+Do not use this drill SQL for a production cutover. Before any real
 cutover keep the restore offline and reconcile changes since the backup
 using an independent trusted record keyed by user UUID. Include passwords,
-verified email ownership, login identifiers, factors, trust, account_state
+verified email ownership, login identifiers, factors, passkey removals
+and counters, trust, account_state
 and the original cancel_before deadline. Preserve suspended accounts and
 reserved identifiers even after that deadline. Never restart the 30-day
 period on restore. If there is no trustworthy reconciliation source, keep
@@ -81,3 +87,22 @@ last poll time first. A dead outbox job can mean deliberate scrubbing of
 an expired challenge as well as a delivery failure. Use the read-only
 retention report for cleanup counts. No public deployment, durable OpenBao
 configuration or changes to operational secrets are part of this drill.
+
+
+## Following a request
+
+* Use the handshake trace ID to find Chat `/chat/v0/ws` and the private
+  Auth `/internal/v1/chat/access` check in the two services' structured
+  logs. The probe supplies a random trace ID over a real WebSocket.
+  Treat client trace IDs as untrusted correlation hints only.
+* For verification and reset mail find `mail staged` on the Auth request
+  trace. Follow that random `job_id` into worker retry, dead or accepted
+  records. Staging can still roll back. SMTP acceptance does not prove
+  inbox delivery. SMTP has no HTTP parent span. Security alerts created by
+  SQL triggers have worker observations only.
+* OpenBao supplies credentials out of band. Compare the KV metadata
+  version with the Agent-rendered `openbao_revision` and the corresponding
+  Auth startup record for the instance serving the request. The drill
+  also checks both rendered files before restart. No request goes to
+  OpenBao in a login. Keep credentials, personal data and tracing IDs out
+  of metrics, and never attach raw logs or rendered files to a report.

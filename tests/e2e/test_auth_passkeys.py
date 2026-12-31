@@ -1,11 +1,9 @@
 import json
 from pathlib import Path
-import time
-import urllib.parse
 
 from .passkey_browser import browser
 from .test_auth_chat import HttpsAuthCase
-from .test_auth_lifecycle import MAILPIT_BASE_URL, WAIT_TIMEOUT_SECONDS, request
+from .test_auth_lifecycle import wait_for_alerts
 
 
 class PasskeysE2E(HttpsAuthCase):
@@ -29,21 +27,5 @@ class PasskeysE2E(HttpsAuthCase):
             chrome.send("WebAuthn.removeVirtualAuthenticator", authenticatorId=chrome.authenticator)
             step("loss")
 
-        pending = {"Passkey registered", "Passkey removed"}
-        query = urllib.parse.urlencode({"query": "to:" + credentials["email"]})
-        deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-        while pending and time.monotonic() < deadline:
-            response = request(MAILPIT_BASE_URL, "GET", "/api/v1/search?" + query)
-            self.assertEqual(response.status, 200)
-            for message in response.json()["messages"]:
-                if message["Subject"] != "Smirkly security alert":
-                    continue
-                message_id = urllib.parse.quote(message["ID"], safe="")
-                mail = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
-                self.assertEqual(mail.status, 200)
-                self.assertFalse(credentials["password"] in mail.text())
-                self.assertFalse("Travel laptop" in mail.text())
-                pending.discard(mail.text().split(" at ", 1)[0])
-            if pending:
-                time.sleep(.25)
-        self.assertFalse(pending, "Missing passkey alerts")
+        wait_for_alerts(credentials["email"], ["Passkey registered", "Passkey removed"],
+                        private=(credentials["password"], "Travel laptop"))
