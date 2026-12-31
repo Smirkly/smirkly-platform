@@ -97,7 +97,7 @@ make test-auth-e2e \
 ## Browser passkeys
 
 Run `make test-auth-passkeys-e2e` with the Auth checkout containing
-migration 0021. The target uses a separate Compose project with temporary
+migration 0019. The target uses a separate Compose project with temporary
 configuration, OpenBao, PostgreSQL, Mailpit and a browser. Docker builds
 Chromium and NSS tools from `tests/e2e/Dockerfile.passkeys`. Set
 `PASSKEY_BROWSER_IMAGE` to reuse a compatible local test image. This target
