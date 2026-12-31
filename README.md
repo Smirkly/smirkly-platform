@@ -97,7 +97,7 @@ make test-auth-e2e \
 ## Browser passkeys
 
 Run `make test-auth-passkeys-e2e` with the Auth checkout containing
-migration 0021. The target uses a separate Compose project with temporary
+migration 0019. The target uses a separate Compose project with temporary
 configuration, OpenBao, PostgreSQL, Mailpit and a browser. Docker builds
 Chromium and NSS tools from `tests/e2e/Dockerfile.passkeys`. Set
 `PASSKEY_BROWSER_IMAGE` to reuse a compatible local test image. This target
@@ -154,7 +154,9 @@ and removes the project and volumes on exit.
 ## Account controls
 
 Run `make test-auth-account-e2e PYTHON=.local/access-venv/bin/python` with
-the same environment as the access checks and Auth migration 0021. This
+the same environment as the access checks. Apply all Auth migrations in order,
+including 0018 (MFA), 0019 (passkeys), 0020 (QR) and 0021 (account).
+Drain older Auth servers and mail workers before upgrading to 0021. This
 separate disposable project checks Mailpit delivery to the old and new
 mailboxes, cancellation, expiry and reset eligibility. It opens conversations
 on both Chat replicas and checks the same membership after a username change,
@@ -256,3 +258,13 @@ make health-foundation
 ```
 
 The auth monitor listener on port `8081` is not published to the host. Prometheus reaches it through the private Compose network.
+
+### QR sign-in over HTTPS
+
+Run `make test-auth-qr-e2e` with the matching Auth build and migration 0020.
+The test clients have separate TLS cookie jars. The phone compares the account,
+device and match code before approval. Checks cover simultaneous refusal and
+collection, cancellation, account switching, expiry, logout and discarding a
+successful response before saving credentials. Mailpit verifies the new device
+alert. Only the test request's deadline is moved through Compose in PostgreSQL.
+This suite exchanges the scan link as data and does not exercise a camera.

@@ -8,6 +8,12 @@ BEGIN
     IF to_regclass('public.email_changes') IS NOT NULL THEN
         DELETE FROM email_changes;
     END IF;
+    IF to_regclass('public.qr_sign_ins') IS NOT NULL THEN
+        DELETE FROM qr_sign_ins;
+    END IF;
+    IF to_regclass('public.passkey_challenges') IS NOT NULL THEN
+        DELETE FROM passkey_challenges;
+    END IF;
     -- Migration 0018 ties device trust to the binding being revoked.
     IF to_regclass('public.action_proofs') IS NOT NULL THEN
         UPDATE devices SET trust_verifier = NULL, trusted_until = NULL
