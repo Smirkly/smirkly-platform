@@ -1,6 +1,7 @@
 {{- with secret "secret/data/smirkly-auth" -}}
 {
   "auth": {
+    "openbao_revision": {{ .Data.metadata.version | toJSON }},
     {{ with index .Data.data "rotation" }}"rotation": {{ . | toJSON }},{{ end }}
     "refresh_token_pepper": {{ .Data.data.refresh_token_pepper | toJSON }},
     "totp_key": {{ .Data.data.totp_key | toJSON }},

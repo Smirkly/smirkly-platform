@@ -27,7 +27,7 @@ volumes on exit. Never point it at a shared database or persistent KV.
 | SMTP | Stop Mailpit, observe retry scheduling, resume delivery and verify the actual mailed code. Check poll time and enqueue-to-acceptance observations. |
 | Planned rotation | Warm one Chat instance. Publish a second public key, confirm both IDs and probe both clients. Switch signing and peppers, use outstanding mail, rotate and replay a cookie, then exchange messages with an already connected client. |
 | Emergency removal | Withdraw earlier keys, restart Auth and reject saved credentials. Both replicas must deny handshakes and close old sockets within 30 seconds. A current client keeps working. Restart Chat and retry with cold caches. |
-| Telemetry | Find the JWKS response trace in structured logs. Check p95, p99, request and error metrics. Test canaries, URL query values, cookies, passwords, private PEMs and token values must stay out of captures. |
+| Telemetry | Check the WebSocket handshake trace on Chat and Auth, sign-up mail retries by job UUID, KV revision after restart and the JWKS response trace. Check p95, p99, request and error metrics. Test canaries, URL query values, cookies, passwords, private PEMs and token values must stay out of captures. |
 
 A test failure prints the check or status. Do not attach raw logs, KV reads,
 database dumps, messages, headers or full URLs to reports. Report the three
@@ -87,3 +87,22 @@ last poll time first. A dead outbox job can mean deliberate scrubbing of
 an expired challenge as well as a delivery failure. Use the read-only
 retention report for cleanup counts. No public deployment, durable OpenBao
 configuration or changes to operational secrets are part of this drill.
+
+
+## Following a request
+
+* Use the handshake trace ID to find Chat `/chat/v0/ws` and the private
+  Auth `/internal/v1/chat/access` check in the two services' structured
+  logs. The probe supplies a random trace ID over a real WebSocket.
+  Treat client trace IDs as untrusted correlation hints only.
+* For verification and reset mail find `mail staged` on the Auth request
+  trace. Follow that random `job_id` into worker retry, dead or accepted
+  records. Staging can still roll back. SMTP acceptance does not prove
+  inbox delivery. SMTP has no HTTP parent span. Security alerts created by
+  SQL triggers have worker observations only.
+* OpenBao supplies credentials out of band. Compare the KV metadata
+  version with the Agent-rendered `openbao_revision` and the corresponding
+  Auth startup record for the instance serving the request. The drill
+  also checks both rendered files before restart. No request goes to
+  OpenBao in a login. Keep credentials, personal data and tracing IDs out
+  of metrics, and never attach raw logs or rendered files to a report.
