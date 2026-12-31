@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p .local
 scratch="$(mktemp -d "$PWD/.local/passkeys.XXXXXXXX")"
-export COMPOSE_PROJECT_NAME="smirkly-passkeys-$(openssl rand -hex 8)"
+suffix="$(openssl rand -hex 8)"
+export COMPOSE_PROJECT_NAME="smirkly-passkeys-$suffix"
 export COMPOSE_FILE="$scratch/compose.yaml:$PWD/tests/e2e/compose.passkeys.yaml${PASSKEY_COMPOSE_EXTRA:+:$PASSKEY_COMPOSE_EXTRA}"
 export SMIRKLY_AUTH_CONTEXT="${SMIRKLY_AUTH_CONTEXT:-../smirkly-auth}"
 [[ "$SMIRKLY_AUTH_CONTEXT" = /* ]] || SMIRKLY_AUTH_CONTEXT="$PWD/$SMIRKLY_AUTH_CONTEXT"
