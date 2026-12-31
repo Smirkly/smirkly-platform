@@ -39,6 +39,8 @@ chat="$(docker compose port --index 1 smirkly-chat 8080)"
 export AUTH_BASE_URL="http://$auth" MAILPIT_BASE_URL="http://$mailpit" CHAT_BASE_URL="http://$chat"
 if [[ "${1:-}" = operations ]]; then
   "$python" -m unittest -v tests.e2e.test_auth_operations
+elif [[ "${1:-}" = account ]]; then
+  "$python" -m unittest -v tests.e2e.test_auth_account
 else
   "$python" -m unittest -v tests.e2e.test_auth_chat tests.e2e.test_auth_devices tests.e2e.test_chat_access
 fi

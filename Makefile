@@ -28,6 +28,7 @@ help:
 	  'make test-auth-mfa-e2e Check TOTP, device trust and recovery over HTTPS' \
 	  'make test-auth-qr-e2e  Check two-client QR sign-in and cancellation over HTTPS' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
+	  'make test-auth-account-e2e Verify mailbox changes and account suspension with Chat' \
 	  'make test-auth-ops-e2e   Exercise key rotation and recovery in a disposable project' \
 	  'make test-auth-access-e2e Check two Chat instances in a disposable project' \
 	  'make test-auth-secrets Check rendered credentials and file permissions' \
@@ -71,6 +72,11 @@ test-auth-qr-e2e: up-auth-e2e
 test-auth-devices-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_devices
+
+.PHONY: test-auth-account-e2e
+test-auth-account-e2e:
+	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" SMIRKLY_CHAT_CONTEXT="$(SMIRKLY_CHAT_CONTEXT)" \
+	PYTHON="$(PYTHON)" ./tests/e2e/run-access.sh account
 
 test-auth-ops-e2e:
 	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" SMIRKLY_CHAT_CONTEXT="$(SMIRKLY_CHAT_CONTEXT)" \
