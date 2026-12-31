@@ -22,7 +22,7 @@ volumes on exit. Never point it at a shared database or persistent KV.
 
 | Probe | Required observation |
 | --- | --- |
-| Backup | An isolated restored database contains an active session revoked after the dump. With Auth offline, quarantine sessions, device bindings, verification and reset challenges, and pending deliveries. Reopen only after quarantine. Saved refresh and access credentials fail in both services. A new login works. |
+| Backup | An isolated restored database contains an active session revoked after the dump. With Auth offline, quarantine all restored accounts. Saved refresh and access credentials fail in both services. A user suspended after the dump cannot sign in or self-restore. Only a separately reconciled test user can sign in again. |
 | Dependencies | PostgreSQL pause degrades readiness while liveness stays up. After resume, refresh succeeds. Running Auth continues serving with its loaded revision while OpenBao is paused. |
 | SMTP | Stop Mailpit, observe retry scheduling, resume delivery and verify the actual mailed code. Check poll time and enqueue-to-acceptance observations. |
 | Planned rotation | Warm one Chat instance. Publish a second public key, confirm both IDs and probe both clients. Switch signing and peppers, use outstanding mail, rotate and replay a cookie, then exchange messages with an already connected client. |
@@ -37,12 +37,18 @@ credentials early. A planned retirement must wait the full windows in the
 [Auth runbook](https://github.com/Smirkly/smirkly-auth/blob/main/docs/rotation.md).
 On schema 0018 and later the drill also clears device trust, action proofs,
 pending TOTP enrollments and recovery codes. Enrolled factors and failure
-counters remain in place. The test restore contains unchanged passwords.
-The drill discards pending passkey challenges from 0019, QR requests
-from 0020 and pending email changes from 0021. Before any real
+counters remain in place. The disposable drill requires at least schema
+0021. It discards passkeys, pending passkey challenges, QR requests
+and pending email changes. It adds a drill-only `quarantined` state to
+the isolated copy, preserving unique identities, suspension IDs and
+deadlines. Passwords and TOTP remain inaccessible even via signed-out
+return. The offline dump retains original state. Only the test fixture
+known to have unchanged account and credential data is released.
+Do not use this drill SQL for a production cutover. Before any real
 cutover keep the restore offline and reconcile changes since the backup
 using an independent trusted record keyed by user UUID. Include passwords,
-verified email ownership, login identifiers, factors, trust, account_state
+verified email ownership, login identifiers, factors, passkey removals
+and counters, trust, account_state
 and the original cancel_before deadline. Preserve suspended accounts and
 reserved identifiers even after that deadline. Never restart the 30-day
 period on restore. If there is no trustworthy reconciliation source, keep
