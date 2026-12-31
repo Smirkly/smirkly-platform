@@ -1,3 +1,4 @@
+from collections import Counter
 import http.client
 import json
 import os
@@ -110,6 +111,41 @@ def wait_for_endpoint(base_url: str, path: str) -> None:
     raise AssertionError(
         f"{base_url}{path} did not become ready: {last_error}"
     )
+
+
+def wait_for_alerts(recipient, expected, *, private=(), exact=False):
+    """Read each matching message once and check recipients without printing private values."""
+    deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
+    query = urllib.parse.urlencode({"query": f"to:{recipient}"})
+    seen = set()
+    required, events = Counter(expected), Counter()
+    while time.monotonic() < deadline:
+        search = request(MAILPIT_BASE_URL, "GET", f"/api/v1/search?{query}")
+        if search.status != 200:
+            raise AssertionError("Mailpit search failed")
+        for message in search.json()["messages"]:
+            if message["Subject"] != "Smirkly security alert" or message["ID"] in seen:
+                continue
+            if [to["Address"] for to in message["To"]] != [recipient]:
+                raise AssertionError("Wrong alert recipient")
+            message_id = urllib.parse.quote(message["ID"], safe="")
+            response = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
+            if response.status != 200:
+                raise AssertionError("Mailpit lookup failed")
+            text = response.text()
+            if any(value in text for value in private):
+                raise AssertionError("Sensitive data in alert")
+            match = re.match(r"(.+?) at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\.", text)
+            if not match or "Settings > Devices" not in text:
+                raise AssertionError("Unexpected alert format")
+            events[match[1]] += 1
+            seen.add(message["ID"])
+        if exact and events - required:
+            raise AssertionError("Unexpected or duplicate security alert")
+        if not required - events:
+            return
+        time.sleep(POLL_INTERVAL_SECONDS)
+    raise AssertionError(f"Missing alerts for {sorted(required - events)}")
 
 
 def wait_for_mail(*, recipient: str, subject: str) -> str:
