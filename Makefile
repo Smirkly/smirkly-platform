@@ -114,6 +114,7 @@ config:
 
 validate:
 	bash -n tests/e2e/run-access.sh
+	bash -n tests/e2e/run-passkeys.sh
 	bash -n scripts/init-local.sh
 	bash -n scripts/check-foundation.sh
 	sh -n openbao/bootstrap/bootstrap.sh
@@ -121,6 +122,7 @@ validate:
 	$(PYTHON) -m unittest discover -s tests/unit
 	docker compose --env-file .env.example --profile observability config --quiet
 	docker compose -f compose.yaml -f tests/e2e/compose.access.yaml config --quiet
+	PASSKEY_TEST_DIR="$(CURDIR)/tests" docker compose -f compose.yaml -f tests/e2e/compose.passkeys.yaml config --quiet
 	jq empty observability/grafana/dashboards/smirkly-auth.json
 	docker run --rm --entrypoint promtool \
 	  --volume "$(CURDIR)/observability/prometheus:/etc/prometheus:ro" \
