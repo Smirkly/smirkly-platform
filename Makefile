@@ -24,6 +24,7 @@ help:
 	  'make up-auth-e2e       Start auth, OpenBao, PostgreSQL, migrations, and Mailpit' \
 	  'make test-auth-e2e     Start dependencies and run the auth lifecycle E2E test' \
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
+	  'make test-auth-passkeys-e2e Test WebAuthn in Chromium with isolated TLS and Auth' \
 	  'make test-auth-mfa-e2e Check TOTP, device trust and recovery over HTTPS' \
 	  'make test-auth-qr-e2e  Check two-client QR sign-in and cancellation over HTTPS' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
@@ -52,6 +53,10 @@ test-auth-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" \
 	MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_lifecycle
+
+.PHONY: test-auth-passkeys-e2e
+test-auth-passkeys-e2e:
+	SMIRKLY_AUTH_CONTEXT="$(SMIRKLY_AUTH_CONTEXT)" ./tests/e2e/run-passkeys.sh
 
 .PHONY: test-auth-mfa-e2e
 test-auth-mfa-e2e: up-auth-e2e
@@ -115,6 +120,7 @@ config:
 
 validate:
 	bash -n tests/e2e/run-access.sh
+	bash -n tests/e2e/run-passkeys.sh
 	bash -n scripts/init-local.sh
 	bash -n scripts/check-foundation.sh
 	sh -n openbao/bootstrap/bootstrap.sh
@@ -122,6 +128,7 @@ validate:
 	$(PYTHON) -m unittest discover -s tests/unit
 	docker compose --env-file .env.example --profile observability config --quiet
 	docker compose -f compose.yaml -f tests/e2e/compose.access.yaml config --quiet
+	PASSKEY_TEST_DIR="$(CURDIR)/tests" docker compose -f compose.yaml -f tests/e2e/compose.passkeys.yaml config --quiet
 	jq empty observability/grafana/dashboards/smirkly-auth.json
 	docker run --rm --entrypoint promtool \
 	  --volume "$(CURDIR)/observability/prometheus:/etc/prometheus:ro" \

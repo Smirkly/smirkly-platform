@@ -94,6 +94,29 @@ make test-auth-e2e \
   MAILPIT_HTTP_PORT=28025
 ```
 
+## Browser passkeys
+
+Run `make test-auth-passkeys-e2e` with the Auth checkout containing
+migration 0021. The target uses a separate Compose project with temporary
+configuration, OpenBao, PostgreSQL, Mailpit and a browser. Docker builds
+Chromium and NSS tools from `tests/e2e/Dockerfile.passkeys`. Set
+`PASSKEY_BROWSER_IMAGE` to reuse a compatible local test image. This target
+does not change your browser, machine trust store or local credentials.
+
+Inside the browser container, the test creates a short-lived root CA and
+localhost leaf certificate. Only the disposable Chromium profile trusts the
+CA. Chromium connects to `https://localhost:18443` with certificate checks
+enabled. The virtual authenticator uses the private DevTools pipe. Chromium
+runs without its internal sandbox in this non-root test container, which
+mounts only the read-only test tree. Use it only with this local test page.
+
+The test exercises registration, browser cancellation, missing user
+verification, replay, sign-in, a wrong ceremony purpose, a single-use action
+proof, unextended session deadlines, simulated loss and password fallback.
+It checks both security messages in Mailpit. The stack and generated secrets
+are removed on exit. Use `make test-auth-mfa-e2e` separately to test recovery
+from a lost TOTP authenticator.
+
 ## Devices and Chat revocation
 
 Use `make test-auth-mfa-e2e` with Auth migration 0018 for TOTP activation,
