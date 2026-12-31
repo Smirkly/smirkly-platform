@@ -116,8 +116,19 @@ create_seed() {
   printf 'created %s\n' "${path}"
 }
 
+# Keep provisioning state outside the seed directory so a lost seed
+# directory cannot silently strand existing authenticators.
+totp_marker="${auth_local_dir}/.totp-provisioned"
+if [[ -f "${totp_marker}" && ! -s "${openbao_seed_dir}/totp_key" ]]; then
+  printf 'Restore totp_key from protected backup before starting auth.\n' >&2
+  exit 1
+fi
+
 create_seed postgres_password smirkly_auth
 create_seed smtp_password smirkly-local
 create_seed refresh_token_pepper
 create_seed verification_code_pepper
 create_seed totp_key
+if [[ ! -f "${totp_marker}" ]]; then
+  touch "${totp_marker}"
+fi

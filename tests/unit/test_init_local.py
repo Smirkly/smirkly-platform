@@ -157,3 +157,20 @@ EXTRA_SETTING: test-sentinel-extra
             self.initialize()
         self.assertIn("JWT keys do not match", error.exception.stdout)
         self.assertTrue(public.read_bytes() == first_public)
+
+    def test_missing_totp_key_fails_after_provisioning(self) -> None:
+        self.initialize()
+        key = self.seeds / "totp_key"
+        key.unlink()
+        with self.assertRaises(subprocess.CalledProcessError) as error:
+            self.initialize()
+        self.assertIn("Restore totp_key", error.exception.stdout)
+        self.assertFalse(key.exists())
+
+    def test_pre_mfa_upgrade_preserves_existing_seeds(self) -> None:
+        self.seeds.mkdir(parents=True)
+        pepper = self.seeds / "refresh_token_pepper"
+        pepper.write_text("existing")
+        self.initialize()
+        self.assertEqual(pepper.read_text(), "existing")
+        self.assertRegex((self.seeds / "totp_key").read_text().strip(), r"^[a-f0-9]{64}$")
