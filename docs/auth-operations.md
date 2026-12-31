@@ -38,7 +38,7 @@ credentials early. A planned retirement must wait the full windows in the
 On schema 0018 and later the drill also clears device trust, action proofs,
 pending TOTP enrollments and recovery codes. Enrolled factors and failure
 counters remain in place. The test restore contains unchanged passwords.
-On schema 0019 it also discards pending email changes. Before any real
+On schema 0021 it also discards pending email changes. Before any real
 cutover keep the restore offline and reconcile changes since the backup
 using an independent trusted record keyed by user UUID. Include passwords,
 verified email ownership, login identifiers, factors, trust, account_state

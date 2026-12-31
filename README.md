@@ -154,7 +154,7 @@ and removes the project and volumes on exit.
 ## Account controls
 
 Run `make test-auth-account-e2e PYTHON=.local/access-venv/bin/python` with
-the same environment as the access checks and Auth migration 0019. This
+the same environment as the access checks and Auth migration 0021. This
 separate disposable project checks Mailpit delivery to the old and new
 mailboxes, cancellation, expiry and reset eligibility. It opens conversations
 on both Chat replicas and checks the same membership after a username change,
