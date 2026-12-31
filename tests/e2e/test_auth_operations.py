@@ -145,8 +145,19 @@ class OperationsE2E(ChatClients):
                 "previous_binding_pepper": initial["refresh_token_pepper"],
             },
         }
+        def pending(status):
+            for path, body in (("qr", {"action": "create", "device": DESKTOP}),
+                               ("passkeys/options", {"purpose": "sign_in"})):
+                self.call("POST", "/api/v0/auth/" + path, client=recovery, body=body, status=status)
+
         self.update(active)
+        # Fill all but one slot on the old writer. After rotation the new
+        # writer can issue exactly one more for the same client address.
+        for _ in range(63):
+            pending(200)
         self.restart()
+        pending(200)
+        pending(429)
         self.check_keys(desk, first["kid"], second["kid"])
         self.call("POST", "/api/v0/auth/email/verify", client=recovery, status=204,
                   body={"email": pending, "code": code})

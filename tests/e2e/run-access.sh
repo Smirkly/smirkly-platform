@@ -32,6 +32,9 @@ cleanup() {
 cp -R compose.yaml scripts services openbao "$scratch/"
 trap cleanup EXIT
 "$scratch/scripts/init-local.sh"
+if [[ "${1:-}" = operations ]]; then
+  printf '\npasskey-origin: https://localhost:18443\n' >> "$scratch/.local/auth/config_vars.secdist.yaml"
+fi
 docker compose up --build --wait --wait-timeout 120 --scale smirkly-chat=2 smirkly-chat
 auth="$(docker compose port smirkly-auth 8080)"
 mailpit="$(docker compose port mailpit 8025)"
