@@ -38,8 +38,14 @@ credentials early. A planned retirement must wait the full windows in the
 On schema 0018 and later the drill also clears device trust, action proofs,
 pending TOTP enrollments and recovery codes. Enrolled factors and failure
 counters remain in place. The test restore contains unchanged passwords.
-Reconcile all
-post-backup password, account, MFA and trust changes before a real cutover.
+On schema 0019 it also discards pending email changes. Before any real
+cutover keep the restore offline and reconcile changes since the backup
+using an independent trusted record keyed by user UUID. Include passwords,
+verified email ownership, login identifiers, factors, trust, account_state
+and the original cancel_before deadline. Preserve suspended accounts and
+reserved identifiers even after that deadline. Never restart the 30-day
+period on restore. If there is no trustworthy reconciliation source, keep
+affected accounts blocked. Neither the drill nor Auth purges Chat data.
 
 ## Delivering a rotation
 

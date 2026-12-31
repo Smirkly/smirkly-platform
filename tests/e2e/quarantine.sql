@@ -5,6 +5,9 @@ BEGIN
     IF current_database() <> 'auth_quarantine' THEN
         RAISE EXCEPTION 'expected disposable quarantine database';
     END IF;
+    IF to_regclass('public.email_changes') IS NOT NULL THEN
+        DELETE FROM email_changes;
+    END IF;
     -- Migration 0018 ties device trust to the binding being revoked.
     IF to_regclass('public.action_proofs') IS NOT NULL THEN
         UPDATE devices SET trust_verifier = NULL, trusted_until = NULL
