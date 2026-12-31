@@ -23,6 +23,13 @@ RENDERED = "/run/secrets/smirkly-auth/"
 ME = "/api/v0/users/me"
 
 
+def response_trace(response):
+    headers = {name.lower(): value for name, value in response.headers.items()}
+    if "traceparent" in headers:
+        return headers["traceparent"].split("-")[1]
+    return headers.get("x-yatraceid") or headers.get("x-trace-id")
+
+
 def key_id(login):
     encoded = login["tokens"]["access_token"].split(".")[0]
     return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))["kid"]
@@ -76,11 +83,13 @@ class OperationsE2E(ChatClients):
                     return compose("exec", "-T", "--user", "10001:10001", "openbao-agent-auth",
                                    "sh", "-ec", 'test -s "$1" && cat "$1"', "read", RENDERED + name)
                 auth = json.loads(read("secdist.json"))["auth"]
-                if (auth.get("rotation") == data["rotation"]
+                if (auth.get("openbao_revision") == result["data"]["version"]
+                        and auth.get("rotation") == data["rotation"]
                         and auth["totp_key"] == data["totp_key"]
                         and auth["refresh_token_pepper"] == data["refresh_token_pepper"]
                         and auth["verification_code_pepper"] == data["verification_code_pepper"]
                         and read("jwt_private_key.pem") == data["jwt_private_key"].strip()):
+                    self.rendered_revision = auth["openbao_revision"]
                     return
             except (subprocess.CalledProcessError, ValueError):
                 pass
@@ -90,6 +99,17 @@ class OperationsE2E(ChatClients):
     def restart(self):
         compose("restart", "--timeout", "2", "smirkly-auth")
         self.refresh_endpoints()
+        self.wait_for_log("smirkly-auth", lambda logs:
+                          f"loaded OpenBao revision {self.rendered_revision}" in logs)
+
+    def wait_for_log(self, service, predicate):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            logs = compose("logs", "--no-color", service)
+            if predicate(logs):
+                return logs
+            time.sleep(.25)
+        self.fail(f"Missing correlated event from {service}")
 
     def check_keys(self, client, *kids):
         keys = self.call("GET", JWT_PATH, client=client).json()["keys"]
@@ -351,7 +371,7 @@ class OperationsE2E(ChatClients):
         retries = metric(counter, 'result="retry_scheduled"')
         compose("stop", "--timeout", "3", "mailpit")
         try:
-            self.call("POST", "/api/v0/auth/sign-up", client=client, status=201,
+            signup = self.call("POST", "/api/v0/auth/sign-up", client=client, status=201,
                       body={"email": recipient, "username": f"smtp_{suffix}",
                             "password": f"Lantern sugar {suffix}!"})
             deadline = time.monotonic() + 40
@@ -367,14 +387,41 @@ class OperationsE2E(ChatClients):
                   body={"email": recipient, "code": code})
         self.assertGreater(metric("auth_email_outbox_enqueue_to_acceptance_seconds_count"), 0)
         self.assertGreater(metric("auth_email_outbox_last_poll_unixtime"), 0)
+        trace = response_trace(signup)
+        self.assertTrue(trace, "Missing signup trace")
+        logs = self.wait_for_log("smirkly-auth", lambda text: any(
+            trace in line and "mail staged job_id=" in line for line in text.splitlines()))
+        line = next(line for line in logs.splitlines() if trace in line and "mail staged job_id=" in line)
+        job = re.search(r"mail staged job_id=([0-9a-f-]{36})", line)
+        self.assertTrue(job, "Missing outbox job identifier")
+        job_id = job.group(1)
+        logs = self.wait_for_log("smirkly-auth", lambda text: all(
+            f"mail {event} job_id={job_id}" in text for event in ("retry", "accepted")))
+        self.assertFalse(recipient in logs or f"Lantern sugar {suffix}!" in logs)
+
+    def test_chat_handshake_correlates_with_private_auth_check(self):
+        from websockets.sync.client import connect
+
+        client = self.client()
+        login = self.login(client, self.register(client), DESKTOP)
+        trace = secrets.token_hex(16)
+        token = login["tokens"]["access_token"]
+        headers = {"Authorization": "Bearer " + token,
+                   "traceparent": f"00-{trace}-{secrets.token_hex(8)}-01",
+                   "X-YaTraceId": trace}
+        with connect(chat_instances()[0], additional_headers=headers, open_timeout=5,
+                     close_timeout=2, compression=None) as socket:
+            self.assertEqual(json.loads(socket.recv(timeout=5))["type"], "system.connected")
+        for service, route in (("smirkly-chat", "/chat/v0/ws"),
+                               ("smirkly-auth", "/internal/v1/chat/access")):
+            logs = self.wait_for_log(service, lambda text: any(
+                trace in line and route in line for line in text.splitlines()))
+            self.assertFalse(token in logs, "Access token in trace logs")
 
     def test_telemetry_uses_routes_and_trace_ids(self):
         marker = secrets.token_hex(18)
         response = self.call("GET", JWT_PATH + "?code=" + marker, client=self.client())
-        trace_headers = {name.lower(): value for name, value in response.headers.items()}
-        trace = trace_headers.get("x-yatraceid") or trace_headers.get("x-trace-id")
-        if not trace and "traceparent" in trace_headers:
-            trace = trace_headers["traceparent"].split("-")[1]
+        trace = response_trace(response)
         self.assertTrue(trace, "Missing response trace context")
         metrics = request(self.monitor, "GET", "/service/monitor").text()
         logs = compose("logs", "--no-color", "smirkly-auth")
