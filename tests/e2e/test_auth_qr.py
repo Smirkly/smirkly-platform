@@ -93,3 +93,88 @@ class QrE2E(HttpsAuthCase):
         self.refresh(self.desktop)
         self.assertEqual(self.refresh(self.phone).json()["absolute_expires_at"],
                          self.login_phone["absolute_expires_at"])
+
+    def test_rejection_cancellation_account_switch_and_expiry(self):
+        self.start()
+        self.review()
+        other = self.client()
+        account = self.login(other, self.register(other), PHONE)
+        for action in ("reject", "status"):
+            self.call("POST", QR, client=other, access=account["tokens"]["access_token"],
+                      body={"action": action, "id": self.request_id}, status=403)
+        self.assertEqual(self.on_phone("reject")["state"], "rejected")
+        self.assertTrue(self.on_desktop("collect") == {"state": "rejected"})
+
+        self.start()
+        self.review()
+        self.approve()
+        self.assertEqual(self.on_desktop("cancel")["state"], "cancelled")
+        self.assertEqual(self.on_phone("status")["state"], "cancelled")
+        self.assertTrue(self.on_desktop("collect") == {"state": "cancelled"})
+
+        self.start()
+        self.review()
+        self.approve()
+        # Control just this test's deadline. No credentials enter Compose.
+        subprocess.run(
+            ["docker", "compose", "exec", "-T", "smirkly-postgres", "psql", "-Xq",
+             "-v", "ON_ERROR_STOP=1", "-U", "smirkly_auth", "-d", "smirkly_auth"],
+            input=f"UPDATE qr_sign_ins SET expires_at = now() WHERE id='{uuid.UUID(self.request_id)}';",
+            text=True, timeout=15, check=True,
+        )
+        self.assertEqual(self.on_phone("status")["state"], "expired")
+        self.assertTrue(self.on_desktop("collect") == {"state": "expired"})
+        self.assertFalse(list(self.desktop.jar))
+        self.assertEqual(len(self.devices(self.phone, self.login_phone)), 1)
+
+    def test_revocation_before_collection(self):
+        self.start()
+        self.review()
+        self.approve()
+        self.call("DELETE", SESSIONS + "/" + self.login_phone["session_id"],
+                  client=self.phone, access=self.access, status=204)
+        self.assertTrue(self.on_desktop("collect") == {"state": "cancelled"})
+        self.assertFalse(list(self.desktop.jar))
+
+    def test_phone_rejects_while_desktop_collects(self):
+        self.start()
+        self.review()
+        self.approve()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reject = pool.submit(self.on_phone, "reject")
+            collect = pool.submit(self.on_desktop, "collect")
+            phone = reject.result(timeout=10)
+            desktop = collect.result(timeout=10)
+        issued = "tokens" in desktop
+        final = "collected" if issued else "rejected"
+        self.assertEqual(phone["state"], final)
+        self.assertTrue(self.on_desktop("collect") == {"state": final})
+        self.assertEqual(bool(list(self.desktop.jar)), issued)
+        self.assertEqual(len(self.devices(self.phone, self.login_phone)), 1 + int(issued))
+
+    def test_lost_response_cannot_reissue_and_phone_can_revoke_orphan(self):
+        self.start()
+        self.review()
+        self.approve()
+        # Drop the response before either the cookie jar or token parser sees it.
+        transport = http.client.HTTPSConnection(urllib.parse.urlsplit(self.base).netloc,
+                                                context=self.tls, timeout=10)
+        try:
+            transport.request("POST", QR, json.dumps({
+                "action": "collect", "id": self.request_id, "secret": self.secret,
+            }), {"Content-Type": "application/json"})
+            with transport.getresponse() as response:
+                self.assertEqual(response.status, 200)
+        finally:
+            transport.close()
+        self.assertTrue(self.on_desktop("collect") == {"state": "collected"})
+        self.assertFalse(list(self.desktop.jar))
+        devices = self.devices(self.phone, self.login_phone)
+        self.assertEqual(len(devices), 2)
+        remote, = [d for d in devices if not d["current"]]
+        session, = remote["sessions"]
+        self.call("DELETE", SESSIONS + "/" + session["id"], client=self.phone,
+                  access=self.access, status=204)
+        self.assertTrue(self.on_desktop("collect") == {"state": "collected"})
+        self.assertFalse(list(self.desktop.jar))
+        self.refresh(self.phone)

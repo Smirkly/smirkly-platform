@@ -222,3 +222,13 @@ make health-foundation
 ```
 
 The auth monitor listener on port `8081` is not published to the host. Prometheus reaches it through the private Compose network.
+
+### QR sign-in over HTTPS
+
+Run `make test-auth-qr-e2e` with the matching Auth build and migration 0020.
+The test clients have separate TLS cookie jars. The phone compares the account,
+device and match code before approval. Checks cover simultaneous refusal and
+collection, cancellation, account switching, expiry, logout and discarding a
+successful response before saving credentials. Mailpit verifies the new device
+alert. Only the test request's deadline is moved through Compose in PostgreSQL.
+This suite exchanges the scan link as data and does not exercise a camera.
