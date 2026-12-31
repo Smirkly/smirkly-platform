@@ -1,0 +1,25 @@
+# Only for the disposable passkey test project.
+services:
+  smirkly-postgres:
+    ports: !reset []
+  openbao:
+    ports: !reset []
+  mailpit:
+    ports: !reset []
+  smirkly-auth-migrate:
+    image: ${COMPOSE_PROJECT_NAME}-auth-migrate
+  smirkly-auth:
+    image: ${COMPOSE_PROJECT_NAME}-auth
+    ports: !reset []
+  passkey-browser:
+    image: ${PASSKEY_BROWSER_IMAGE:-smirkly-test-chromium:local}
+    init: true
+    networks: [backend]
+    environment:
+      AUTH_BASE_URL: http://smirkly-auth:8080
+      MAILPIT_BASE_URL: http://mailpit:8025
+      PYTHONDONTWRITEBYTECODE: "1"
+    working_dir: /suite
+    volumes:
+      - ${PASSKEY_TEST_DIR}:/suite/tests:ro
+    command: ["python3", "-m", "unittest", "-v", "tests.e2e.test_auth_passkeys"]
