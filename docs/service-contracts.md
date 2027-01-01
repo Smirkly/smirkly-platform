@@ -44,8 +44,9 @@ Auth consumes the rendered files without calling the OpenBao API.
 | `smirkly-auth` | `smirkly-auth:8081` | `/service/monitor` |
 | `smirkly-chat` | `smirkly-chat:8082` | `/service/monitor` |
 
-Monitor listeners stay on the private observability network. Prometheus is the
-only component expected to scrape them.
+Monitor ports stay unpublished. Prometheus scrapes metrics over the private
+observability network. Chat uses the Auth monitor listener over the backend
+network for private access checks.
 
 ## Secret delivery
 
@@ -116,7 +117,7 @@ unlimited SecretID lifetime and plain HTTP. Keep it confined to development.
 
 Deploy matching auth, chat and platform revisions. Stop old auth instances before
 running auth migration 0015. It revokes existing sessions and keeps their database
-records. Updated clients sign in again using `POST /api/v0/auth/token`. Chat
+records. Updated clients sign in again using `POST /api/v0/auth/token`. Legacy Chat
 validates old access JWTs until their original expiry.
 
 Chat fetches keys from `http://smirkly-auth:8080/.well-known/jwks.json`.
@@ -133,3 +134,29 @@ on each run to empty its key cache and waits for readiness before the first
 WebSocket handshake. Use the test stack because active Chat connections close.
 The test also keeps a separate copy of the current cookie before logout and
 revocation of all sessions, then verifies that Auth rejects each saved cookie.
+
+## Devices and Chat access
+
+Deploy the Auth device migration (0017), Auth workers and the private Chat
+access endpoint before upgrading Chat. Existing clients can keep the v0
+password grant. Device-aware clients store each returned binding separately
+per account and installation. Bindings identify devices after password
+authentication and confer no access by themselves.
+
+Updated Chat uses both root JWKS on Auth port 8080 and
+`POST http://smirkly-auth:8081/internal/v1/chat/access` over the private
+network. Chat's default `auth-access-url` points there. A different deployment
+must supply a protected route to the private listener. Do not publish it to
+clients. Chat presents only the access Bearer. Auth returns 204 while that
+JWT and its session family are live, including across normal refresh.
+Revocation denies new handshakes and stops existing access within 30 seconds.
+Chat returns HTTP 401 for a denied handshake and 503 for unavailable status.
+On existing sockets, 4401 signals revocation and 1008 signals expiry. While
+status is unavailable Chat suspends delivery, rejects commands with
+`chat.access_unavailable` and retries Auth. It resumes authorized connections
+only after a fresh success. Clients can retry temporary failures with backoff.
+
+The cutoff requires every Chat replica to run the new version. Rolling Chat
+back restores offline JWT acceptance until expiry. Rolling Auth back first
+leaves new Chat unable to check status. Run `make test-auth-access-e2e` with
+matching revisions before rollout.
