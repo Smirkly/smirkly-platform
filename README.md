@@ -151,6 +151,19 @@ clients lose access. It restarts both Chat replicas and checks the revoked
 credential again. It measures the 30-second cutoff with a monotonic clock
 and removes the project and volumes on exit.
 
+## Account controls
+
+Run `make test-auth-account-e2e PYTHON=.local/access-venv/bin/python` with
+the same environment as the access checks. Apply all Auth migrations in order,
+including 0018 (MFA), 0019 (passkeys), 0020 (QR) and 0021 (account).
+Drain older Auth servers and mail workers before upgrading to 0021. This
+separate disposable project checks Mailpit delivery to the old and new
+mailboxes, cancellation, expiry and reset eligibility. It opens conversations
+on both Chat replicas and checks the same membership after a username change,
+deactivation and return, and cancellation of a deletion request. It checks
+saved Secure cookies and live WebSockets at both suspension boundaries.
+It never requests physical deletion.
+
 ## Infrastructure foundation
 
 The infrastructure foundation can run without building or starting auth or chat:
