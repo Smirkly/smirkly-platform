@@ -13,6 +13,7 @@ SEED_NAMES = (
     "smtp_password",
     "refresh_token_pepper",
     "verification_code_pepper",
+    "totp_key",
 )
 
 
