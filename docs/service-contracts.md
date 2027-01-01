@@ -78,6 +78,7 @@ The seed filenames below are relative to `.local/openbao/seeds`.
 | `auth.totp_key` | `totp_key` (32 independent random bytes, hexadecimal, preserve across restarts and restores) |
 | `auth.verification_code_pepper` | `verification_code_pepper` |
 | `auth.smtp_password` | `smtp_password` |
+| `auth.openbao_revision` | KV v2 metadata version, an integer for correlating Auth restarts with Agent renders |
 | `auth.rotation` | Optional [rotation object](auth-operations.md) from the current KV revision |
 | `postgresql_settings.databases.smirkly_auth[0].shard_number` | Integer `0` |
 | `postgresql_settings.databases.smirkly_auth[0].hosts[0]` | PostgreSQL DSN for `smirkly-postgres:5432/smirkly_auth`, using `postgres_password` |

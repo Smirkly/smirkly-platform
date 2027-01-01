@@ -124,6 +124,10 @@ one-time recovery, trusted sign-in and HTTPS session revocation. Run
 `make init` and refresh the local OpenBao stack with `make up-secrets`
 before upgrading a pre-MFA checkout. Preserve the `totp_key` seed with
 your protected backups. Losing it prevents verification of existing seeds.
+Keep the nonsecret `.local/auth/.totp-provisioned` marker too. Once present,
+initialization refuses to regenerate a missing TOTP key. When restoring onto
+a clean machine or upgrading a checkout without that marker, restore the
+original seed before running `make init`.
 
 Use `make test-auth-devices-e2e` for the HTTPS device and Mailpit checks with
 Auth migration 0017. This uses the local Auth stack and independent Secure

@@ -1,10 +1,7 @@
-import re
-import time
-import urllib.parse
 from datetime import datetime
 
 from .test_auth_chat import HttpsAuthCase
-from .test_auth_lifecycle import MAILPIT_BASE_URL, POLL_INTERVAL_SECONDS, WAIT_TIMEOUT_SECONDS, request
+from .test_auth_lifecycle import wait_for_alerts
 
 DEVICES = "/api/v0/users/me/devices"
 PHONE = {"name": "Телефон", "client_type": "android", "os_version": "15", "app_version": "1.2"}
@@ -13,30 +10,8 @@ DESKTOP = {"name": "Office", "client_type": "desktop", "os_version": "macOS 15",
 
 class DeviceE2E(HttpsAuthCase):
     def expect_alerts(self, recipient, *, sign_ins, removals=0):
-        query = urllib.parse.urlencode({"query": f"to:{recipient}"})
-        deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-        while True:
-            search = request(MAILPIT_BASE_URL, "GET", f"/api/v1/search?{query}")
-            self.assertEqual(search.status, 200)
-            alerts = [m for m in search.json()["messages"] if m["Subject"] == "Smirkly security alert"]
-            if len(alerts) >= sign_ins + removals:
-                break
-            self.assertLess(time.monotonic(), deadline, "Missing security alert in Mailpit")
-            time.sleep(POLL_INTERVAL_SECONDS)
-        events = []
-        for message in alerts:
-            self.assertEqual([to["Address"] for to in message["To"]], [recipient])
-            message_id = urllib.parse.quote(message["ID"], safe="")
-            response = request(MAILPIT_BASE_URL, "GET", f"/view/{message_id}.txt")
-            self.assertEqual(response.status, 200)
-            text = response.text()
-            match = re.match(
-                r"(New device signed in|Device binding removed) at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\.",
-                text,
-            )
-            self.assertTrue(match and "Settings > Devices" in text, "Unexpected security alert")
-            events.append(match[1])
-        self.assertCountEqual(events, ["New device signed in"] * sign_ins + ["Device binding removed"] * removals)
+        expected = ["New device signed in"] * sign_ins + ["Device binding removed"] * removals
+        wait_for_alerts(recipient, expected, exact=True)
 
     def test_device_recognition_alerts_and_remote_logout(self):
         desk, phone, repeat, stranger = [self.client() for _ in range(4)]
