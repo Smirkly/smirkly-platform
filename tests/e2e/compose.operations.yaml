@@ -1,6 +1,10 @@
 # Monitor access only on an ephemeral loopback port of the isolated rehearsal.
 services:
   smirkly-auth:
+    # Docker can change the host-facing gateway when restarting a service
+    # attached to multiple networks. Keep one source address across rotation.
+    # This drill reads metrics on the loopback monitor port below.
+    networks: !override [backend]
     ports: !override ["127.0.0.1::8080", "127.0.0.1::8081"]
   smirkly-chat:
     ports: !override ["127.0.0.1::8080", "127.0.0.1::8082"]
