@@ -26,6 +26,7 @@ help:
 	  'make test-auth-chat-e2e Run HTTPS cookie, session and chat integration tests' \
 	  'make test-auth-passkeys-e2e Test WebAuthn in Chromium with isolated TLS and Auth' \
 	  'make test-auth-mfa-e2e Check TOTP, device trust and recovery over HTTPS' \
+	  'make test-auth-qr-e2e  Check two-client QR sign-in and cancellation over HTTPS' \
 	  'make test-auth-devices-e2e Check device bindings and security mail over HTTPS' \
 	  'make test-auth-ops-e2e   Exercise key rotation and recovery in a disposable project' \
 	  'make test-auth-access-e2e Check two Chat instances in a disposable project' \
@@ -61,6 +62,11 @@ test-auth-passkeys-e2e:
 test-auth-mfa-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
 	$(PYTHON) -m unittest -v tests.e2e.test_auth_mfa
+
+.PHONY: test-auth-qr-e2e
+test-auth-qr-e2e: up-auth-e2e
+	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
+	$(PYTHON) -m unittest -v tests.e2e.test_auth_qr
 
 test-auth-devices-e2e: up-auth-e2e
 	AUTH_BASE_URL="$(AUTH_BASE_URL)" MAILPIT_BASE_URL="$(MAILPIT_BASE_URL)" \
